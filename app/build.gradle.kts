@@ -9,7 +9,7 @@ android {
 
     defaultConfig {
         applicationId = "com.footballvision.ai"
-        minSdk = 24
+        minSdk = 28
         targetSdk = 37
         versionCode = 1
         versionName = "0.1.0"
