@@ -104,8 +104,8 @@ class Pose33Analyzer(
                 .setMinPosePresenceConfidence(0.5f)
                 .setMinTrackingConfidence(0.5f)
                 .setResultListener { result, inputImage ->
-                    onResult(result, inputImage.timestamp)
-                }
+                    onResult(result, inputImage.getTimestamp()
+                })
                 .build()
             poseLandmarker = PoseLandmarker.createFromOptions(context, options)
         } catch (_: Exception) {
