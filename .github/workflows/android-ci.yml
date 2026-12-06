@@ -19,7 +19,7 @@ jobs:
           distribution: temurin
           java-version: "21"
 
-      - name: Install Android SDK API 36
+      - name: Install Android SDK API 37
         run: |
           export ANDROID_HOME=${ANDROID_HOME:-$HOME/android-sdk}
           mkdir -p "$ANDROID_HOME/cmdline-tools"
@@ -28,19 +28,17 @@ jobs:
           mv "$ANDROID_HOME/cmdline-tools/cmdline-tools" "$ANDROID_HOME/cmdline-tools/latest"
           echo "sdk.dir=$ANDROID_HOME" > local.properties
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_HOME" --licenses > /dev/null 2>&1 || true
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_HOME" "platforms;android-36" "build-tools;36.0.0" "platform-tools"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_HOME" "platforms;android-37" "build-tools;36.0.0" "platform-tools"
 
-      - name: Set up Gradle
+      - name: Set up Gradle 9.4.1
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "9.4.1"
 
-      - name: Generate Gradle wrapper if missing
+      - name: Upgrade Gradle wrapper to 9.4.1
         run: |
-          if [ ! -f gradle/wrapper/gradle-wrapper.jar ]; then
-            gradle wrapper --gradle-version 8.11.1
-          fi
           chmod +x gradlew
+          ./gradlew wrapper --gradle-version 9.4.1
 
       - name: Assemble debug APK
         run: ./gradlew assembleDebug --stacktrace
