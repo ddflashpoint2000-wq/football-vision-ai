@@ -100,18 +100,19 @@ class Pose33Analyzer(
                 .setBaseOptions(baseOptions)
                 .setRunningMode(RunningMode.LIVE_STREAM)
                 .setNumPoses(1)
-                .setMinPoseDetectionConfidence(0.5f)
+                                .setMinPoseDetectionConfidence(0.5f)
                 .setMinPosePresenceConfidence(0.5f)
                 .setMinTrackingConfidence(0.5f)
-                .setResultListener { result, inputImage ->
-                    onResult(result, inputImage.getTimestamp()
-                })
+                .setResultListener { result, _ ->
+                    onResult(result, android.os.SystemClock.uptimeMillis())
+                }
                 .build()
             poseLandmarker = PoseLandmarker.createFromOptions(context, options)
         } catch (_: Exception) {
             // Keeps camera running safely if .task asset is not bundled yet
         }
     }
+
 
     fun analyzeBitmap(bitmap: Bitmap, timestampMs: Long) {
         val landmarker = poseLandmarker ?: return
