@@ -94,12 +94,20 @@ class MainActivity : ComponentActivity() {
         runCatching { setPortraitLocked() }
 
         setContent {
-            runCatching {
-                FootballVisionApp(
-                    onEnterPortraitSetup = { runCatching { setPortraitLocked() } },
-                    onEnterLandscapeCapture = { runCatching { setLandscapeUnlocked() } }
-                )
-            }.onFailure { err ->
+            var startupError by remember { mutableStateOf<Throwable?>(null) }
+
+            if (startupError == null) {
+                try {
+                    FootballVisionApp(
+                        onEnterPortraitSetup = { runCatching { setPortraitLocked() } },
+                        onEnterLandscapeCapture = { runCatching { setLandscapeUnlocked() } }
+                    )
+                } catch (err: Throwable) {
+                    startupError = err
+                }
+            }
+
+            startupError?.let { err ->
                 Surface(
                     modifier = Modifier.fillMaxSize(),
                     color = Color(0xFF070A0F)
