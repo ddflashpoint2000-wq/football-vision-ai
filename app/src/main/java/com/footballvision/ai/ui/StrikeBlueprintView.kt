@@ -38,7 +38,9 @@ import com.footballvision.ai.model.DrillConfig
 import com.footballvision.ai.model.FootChoice
 import io.github.sceneview.SceneView
 import io.github.sceneview.node.ModelNode
+import io.github.sceneview.rememberEngine
 import io.github.sceneview.rememberModelInstance
+import io.github.sceneview.rememberModelLoader
 import kotlin.math.cos
 import kotlin.math.sin
 
@@ -51,6 +53,9 @@ fun StrikeBlueprintCard(
     val blueprint = config.blueprint()
     var yawDeg by remember(config) { mutableFloatStateOf(0f) }
     var pitchDeg by remember(config) { mutableFloatStateOf(10f) }
+
+    val engine = rememberEngine()
+    val modelLoader = rememberModelLoader(engine)
 
     Column(
         modifier = modifier
@@ -93,16 +98,12 @@ fun StrikeBlueprintCard(
                 },
             contentAlignment = Alignment.Center
         ) {
-                        val modelLoader = io.github.sceneview.rememberModelLoader()
-            val ballModel = rememberModelInstance(
-                modelLoader = modelLoader,
-                assetFileLocation = "football_ball.glb"
-            )
-            if (ballModel != null) {
-                SceneView(modifier = Modifier.fillMaxSize()) {
+            SceneView(modifier = Modifier.fillMaxSize()) {
+                rememberModelInstance(modelLoader, "football_ball.glb")?.let { ballModel ->
                     ModelNode(modelInstance = ballModel)
                 }
             }
+
             FootballTargetCanvas(
                 quadrant = blueprint.ballQuadrant,
                 yawDeg = yawDeg,
@@ -129,9 +130,8 @@ fun StrikeBlueprintCard(
                 .background(Color(0xFF0B0F15), RoundedCornerShape(12.dp))
                 .padding(horizontal = 12.dp, vertical = 8.dp)
         ) {
-            val bootModel = rememberModelInstance("football_boot.glb")
-            if (bootModel != null) {
-                SceneView(modifier = Modifier.fillMaxSize()) {
+            SceneView(modifier = Modifier.fillMaxSize()) {
+                rememberModelInstance(modelLoader, "football_boot.glb")?.let { bootModel ->
                     ModelNode(modelInstance = bootModel)
                 }
             }
