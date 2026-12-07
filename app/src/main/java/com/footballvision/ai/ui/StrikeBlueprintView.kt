@@ -36,11 +36,6 @@ import com.footballvision.ai.model.BallStrikeQuadrant
 import com.footballvision.ai.model.BootContactZone
 import com.footballvision.ai.model.DrillConfig
 import com.footballvision.ai.model.FootChoice
-import io.github.sceneview.SceneView
-import io.github.sceneview.node.ModelNode
-import io.github.sceneview.rememberEngine
-import io.github.sceneview.rememberModelInstance
-import io.github.sceneview.rememberModelLoader
 import kotlin.math.cos
 import kotlin.math.sin
 
@@ -48,14 +43,11 @@ import kotlin.math.sin
 fun StrikeBlueprintCard(
     config: DrillConfig,
     modifier: Modifier = Modifier,
-    title: String = "Strike Blueprint (Drag 3D Ball to Turn)"
+    title: String = "Strike Blueprint (Drag Ball to Turn)"
 ) {
     val blueprint = config.blueprint()
     var yawDeg by remember(config) { mutableFloatStateOf(0f) }
     var pitchDeg by remember(config) { mutableFloatStateOf(10f) }
-
-    val engine = rememberEngine()
-    val modelLoader = rememberModelLoader(engine)
 
     Column(
         modifier = modifier
@@ -98,12 +90,6 @@ fun StrikeBlueprintCard(
                 },
             contentAlignment = Alignment.Center
         ) {
-            SceneView(modifier = Modifier.fillMaxSize()) {
-                rememberModelInstance(modelLoader, "football_ball.glb")?.let { ballModel ->
-                    ModelNode(modelInstance = ballModel)
-                }
-            }
-
             FootballTargetCanvas(
                 quadrant = blueprint.ballQuadrant,
                 yawDeg = yawDeg,
@@ -130,12 +116,6 @@ fun StrikeBlueprintCard(
                 .background(Color(0xFF0B0F15), RoundedCornerShape(12.dp))
                 .padding(horizontal = 12.dp, vertical = 8.dp)
         ) {
-            SceneView(modifier = Modifier.fillMaxSize()) {
-                rememberModelInstance(modelLoader, "football_boot.glb")?.let { bootModel ->
-                    ModelNode(modelInstance = bootModel)
-                }
-            }
-
             BootZoneCanvas(
                 foot = config.foot,
                 zone = blueprint.bootZone,
