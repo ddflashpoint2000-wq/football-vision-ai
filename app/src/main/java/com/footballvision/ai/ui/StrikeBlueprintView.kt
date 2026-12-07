@@ -93,13 +93,16 @@ fun StrikeBlueprintCard(
                 },
             contentAlignment = Alignment.Center
         ) {
-            val ballModel = rememberModelInstance("football_ball.glb")
+                        val modelLoader = io.github.sceneview.rememberModelLoader()
+            val ballModel = rememberModelInstance(
+                modelLoader = modelLoader,
+                assetFileLocation = "football_ball.glb"
+            )
             if (ballModel != null) {
                 SceneView(modifier = Modifier.fillMaxSize()) {
                     ModelNode(modelInstance = ballModel)
                 }
             }
-
             FootballTargetCanvas(
                 quadrant = blueprint.ballQuadrant,
                 yawDeg = yawDeg,
