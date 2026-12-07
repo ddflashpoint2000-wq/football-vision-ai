@@ -91,13 +91,40 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setPortraitLocked()
+        runCatching { setPortraitLocked() }
 
         setContent {
-            FootballVisionApp(
-                onEnterPortraitSetup = { setPortraitLocked() },
-                onEnterLandscapeCapture = { setLandscapeUnlocked() }
-            )
+            runCatching {
+                FootballVisionApp(
+                    onEnterPortraitSetup = { runCatching { setPortraitLocked() } },
+                    onEnterLandscapeCapture = { runCatching { setLandscapeUnlocked() } }
+                )
+            }.onFailure { err ->
+                Surface(
+                    modifier = Modifier.fillMaxSize(),
+                    color = Color(0xFF070A0F)
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(20.dp),
+                        verticalArrangement = Arrangement.Center
+                    ) {
+                        Text(
+                            text = "Startup Error Caught",
+                            style = MaterialTheme.typography.headlineSmall,
+                            color = Color(0xFFFF5252),
+                            fontWeight = FontWeight.Bold
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(
+                            text = "${err::class.simpleName}: ${err.message ?: "Unknown error"}",
+                            color = Color.White,
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                    }
+                }
+            }
         }
     }
 }
@@ -126,7 +153,7 @@ fun FootballVisionApp(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
         if (granted) {
-            calibrationTracker.reset()
+            runCatching { calibrationTracker.reset() }
             calibration = BallCalibrationState()
             poseHistory.clear()
             onEnterLandscapeCapture()
@@ -140,7 +167,9 @@ fun FootballVisionApp(
         if (uri != null) {
             importedVideoUri = uri
             onEnterLandscapeCapture()
-            repSummary = BiomechanicsCoach.summarizeRep(config, poseHistory.toList())
+            repSummary = runCatching {
+                BiomechanicsCoach.summarizeRep(config, poseHistory.toList())
+            }.getOrNull()
             screen = AppScreen.POST_REP_FEEDBACK
         }
     }
@@ -185,29 +214,33 @@ fun FootballVisionApp(
                         onToggleRecord = { videoCapture ->
                             val current = activeRecording
                             if (current != null) {
-                                current.stop()
+                                runCatching { current.stop() }
                                 activeRecording = null
-                                repSummary = BiomechanicsCoach.summarizeRep(config, poseHistory.toList())
+                                repSummary = runCatching {
+                                    BiomechanicsCoach.summarizeRep(config, poseHistory.toList())
+                                }.getOrNull()
                                 screen = AppScreen.POST_REP_FEEDBACK
                             } else if (videoCapture != null) {
                                 poseHistory.clear()
-                                val outFile = File(
-                                    context.cacheDir,
-                                    "rep_${System.currentTimeMillis()}.mp4"
-                                )
-                                val outputOptions = FileOutputOptions.Builder(outFile).build()
-                                val recording = videoCapture.output
-                                    .prepareRecording(context, outputOptions)
-                                    .start(ContextCompat.getMainExecutor(context)) { event ->
-                                        if (event is VideoRecordEvent.Finalize) {
-                                            activeRecording = null
+                                runCatching {
+                                    val outFile = File(
+                                        context.cacheDir,
+                                        "rep_${System.currentTimeMillis()}.mp4"
+                                    )
+                                    val outputOptions = FileOutputOptions.Builder(outFile).build()
+                                    val recording = videoCapture.output
+                                        .prepareRecording(context, outputOptions)
+                                        .start(ContextCompat.getMainExecutor(context)) { event ->
+                                            if (event is VideoRecordEvent.Finalize) {
+                                                activeRecording = null
+                                            }
                                         }
-                                    }
-                                activeRecording = recording
+                                    activeRecording = recording
+                                }
                             }
                         },
                         onBackToSetup = {
-                            activeRecording?.stop()
+                            runCatching { activeRecording?.stop() }
                             activeRecording = null
                             onEnterPortraitSetup()
                             screen = AppScreen.PORTRAIT_SETUP
@@ -217,12 +250,24 @@ fun FootballVisionApp(
             }
 
             AppScreen.POST_REP_FEEDBACK -> {
+                val fallbackSummary = remember(config) {
+                    runCatching {
+                        BiomechanicsCoach.summarizeRep(config, emptyList())
+                    }.getOrElse {
+                        RepAnalysisSummary(
+                            intendedSummary = "${config.foot.label} • ${config.skill.label} • ${config.spinType.label}",
+                            detectedSummary = "Ready for rep review",
+                            trackedFrames = 0,
+                            oneFixCue = "Keep your planted foot beside the ball and follow through toward your target."
+                        )
+                    }
+                }
                 PostRepFeedbackScreen(
                     config = config,
-                    summary = repSummary ?: BiomechanicsCoach.summarizeRep(config, emptyList()),
+                    summary = repSummary ?: fallbackSummary,
                     importedUri = importedVideoUri,
                     onRecordAgain = {
-                        calibrationTracker.reset()
+                        runCatching { calibrationTracker.reset() }
                         calibration = BallCalibrationState()
                         poseHistory.clear()
                         onEnterLandscapeCapture()
@@ -384,28 +429,34 @@ private fun LandscapeCaptureScreen(
     var overlayViewRef by remember { mutableStateOf<StickmanOverlayView?>(null) }
 
     val poseAnalyzer = remember {
-        Pose33Analyzer(context) { result, _ ->
-            val landmarks = result.landmarks().firstOrNull()
-            if (landmarks != null && landmarks.size >= 33) {
-                val points = landmarks.map { it.x() to it.y() }
-                onPoseCaptured(points)
-                overlayViewRef?.updatePose(points)
+        runCatching {
+            Pose33Analyzer(context) { result, _ ->
+                runCatching {
+                    val landmarks = result.landmarks().firstOrNull()
+                    if (landmarks != null && landmarks.size >= 33) {
+                        val points = landmarks.map { it.x() to it.y() }
+                        onPoseCaptured(points)
+                        overlayViewRef?.updatePose(points)
+                    }
+                }
             }
-        }
+        }.getOrNull()
     }
 
     LaunchedEffect(calibration.isLocked, calibration.progress) {
-        overlayViewRef?.updateCalibration(
-            active = !calibration.isLocked && !isRecording,
-            progress = calibration.progress,
-            locked = calibration.isLocked
-        )
+        runCatching {
+            overlayViewRef?.updateCalibration(
+                active = !calibration.isLocked && !isRecording,
+                progress = calibration.progress,
+                locked = calibration.isLocked
+            )
+        }
     }
 
     DisposableEffect(Unit) {
         onDispose {
-            poseAnalyzer.close()
-            cameraExecutor.shutdown()
+            runCatching { poseAnalyzer?.close() }
+            runCatching { cameraExecutor.shutdown() }
         }
     }
 
@@ -419,50 +470,56 @@ private fun LandscapeCaptureScreen(
                         android.widget.FrameLayout.LayoutParams.MATCH_PARENT
                     )
                 }
-                val overlay = StickmanOverlayView(ctx).apply {
-                    layoutParams = android.widget.FrameLayout.LayoutParams(
-                        android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
-                        android.widget.FrameLayout.LayoutParams.MATCH_PARENT
-                    )
-                }
+                val overlay = runCatching {
+                    StickmanOverlayView(ctx).apply {
+                        layoutParams = android.widget.FrameLayout.LayoutParams(
+                            android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
+                            android.widget.FrameLayout.LayoutParams.MATCH_PARENT
+                        )
+                    }
+                }.getOrNull()
                 overlayViewRef = overlay
                 container.addView(previewView)
-                container.addView(overlay)
+                if (overlay != null) container.addView(overlay)
 
                 val cameraProviderFuture = ProcessCameraProvider.getInstance(ctx)
                 cameraProviderFuture.addListener({
-                    val cameraProvider = cameraProviderFuture.get()
-                    val preview = Preview.Builder().build().also {
-                        it.setSurfaceProvider(previewView.surfaceProvider)
-                    }
-                    val recorder = Recorder.Builder()
-                        .setQualitySelector(QualitySelector.from(Quality.FHD))
-                        .build()
-                    val vidCap = VideoCapture.withOutput(recorder)
-                    videoCapture = vidCap
-
-                    val analyzer = ImageAnalysis.Builder()
-                        .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
-                        .build().also { useCase ->
-                            useCase.setAnalyzer(cameraExecutor) { imageProxy: ImageProxy ->
-                                val bitmap: Bitmap = imageProxy.toBitmap()
-                                if (!calibration.isLocked && !isRecording) {
-                                    val updated = ballTracker.updateFromFrame(bitmap)
-                                    onCalibrationUpdate(updated)
-                                }
-                                poseAnalyzer.analyzeBitmap(bitmap, System.currentTimeMillis())
-                                imageProxy.close()
-                            }
+                    runCatching {
+                        val cameraProvider = cameraProviderFuture.get()
+                        val preview = Preview.Builder().build().also {
+                            it.setSurfaceProvider(previewView.surfaceProvider)
                         }
+                        val recorder = Recorder.Builder()
+                            .setQualitySelector(QualitySelector.from(Quality.FHD))
+                            .build()
+                        val vidCap = VideoCapture.withOutput(recorder)
+                        videoCapture = vidCap
 
-                    cameraProvider.unbindAll()
-                    cameraProvider.bindToLifecycle(
-                        lifecycleOwner,
-                        CameraSelector.DEFAULT_BACK_CAMERA,
-                        preview,
-                        vidCap,
-                        analyzer
-                    )
+                        val analyzer = ImageAnalysis.Builder()
+                            .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+                            .build().also { useCase ->
+                                useCase.setAnalyzer(cameraExecutor) { imageProxy: ImageProxy ->
+                                    runCatching {
+                                        val bitmap: Bitmap = imageProxy.toBitmap()
+                                        if (!calibration.isLocked && !isRecording) {
+                                            val updated = ballTracker.updateFromFrame(bitmap)
+                                            onCalibrationUpdate(updated)
+                                        }
+                                        poseAnalyzer?.analyzeBitmap(bitmap, System.currentTimeMillis())
+                                    }
+                                    imageProxy.close()
+                                }
+                            }
+
+                        cameraProvider.unbindAll()
+                        cameraProvider.bindToLifecycle(
+                            lifecycleOwner,
+                            CameraSelector.DEFAULT_BACK_CAMERA,
+                            preview,
+                            vidCap,
+                            analyzer
+                        )
+                    }
                 }, ContextCompat.getMainExecutor(ctx))
 
                 container
