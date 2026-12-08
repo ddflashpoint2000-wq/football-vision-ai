@@ -89,18 +89,53 @@ class MainActivity : ComponentActivity() {
         requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
     }
 
-    override fun onCreate(savedInstanceState: Bundle?) {
+        override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setPortraitLocked()
 
         setContent {
-            FootballVisionApp(
-                onEnterPortraitSetup = { setPortraitLocked() },
-                onEnterLandscapeCapture = { setLandscapeUnlocked() }
-            )
+            var crashText by remember { mutableStateOf<String?>(null) }
+
+            if (crashText == null) {
+                try {
+                    FootballVisionApp(
+                        onEnterPortraitSetup = { setPortraitLocked() },
+                        onEnterLandscapeCapture = { setLandscapeUnlocked() }
+                    )
+                } catch (t: Throwable) {
+                    crashText = "${t::class.java.simpleName}: ${t.message ?: "No message"}"
+                }
+            }
+
+            crashText?.let { msg ->
+                Surface(
+                    modifier = Modifier.fillMaxSize(),
+                    color = Color(0xFF070A0F)
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(20.dp),
+                        verticalArrangement = Arrangement.Center
+                    ) {
+                        Text(
+                            text = "App Caught Launch Crash",
+                            style = MaterialTheme.typography.headlineSmall,
+                            color = Color(0xFFFF5252),
+                            fontWeight = FontWeight.Bold
+                        )
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Text(
+                            text = msg,
+                            color = Color.White,
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                    }
+                }
+            }
         }
     }
-}
+
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
