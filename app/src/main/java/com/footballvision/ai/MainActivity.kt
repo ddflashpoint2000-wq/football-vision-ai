@@ -6,6 +6,9 @@ import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -89,53 +92,41 @@ class MainActivity : ComponentActivity() {
         requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
     }
 
-        override fun onCreate(savedInstanceState: Bundle?) {
+    override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setPortraitLocked()
+
+        val previousHandler = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
+            val detail = "${throwable::class.java.simpleName}: ${throwable.message ?: "crash"}"
+            Handler(Looper.getMainLooper()).post {
+                Toast.makeText(applicationContext, detail, Toast.LENGTH_LONG).show()
+            }
+            previousHandler?.uncaughtException(thread, throwable)
+        }
+
+        try {
+            setPortraitLocked()
+        } catch (_: Throwable) {
+        }
 
         setContent {
-            var crashText by remember { mutableStateOf<String?>(null) }
-
-            if (crashText == null) {
-                try {
-                    FootballVisionApp(
-                        onEnterPortraitSetup = { setPortraitLocked() },
-                        onEnterLandscapeCapture = { setLandscapeUnlocked() }
-                    )
-                } catch (t: Throwable) {
-                    crashText = "${t::class.java.simpleName}: ${t.message ?: "No message"}"
-                }
-            }
-
-            crashText?.let { msg ->
-                Surface(
-                    modifier = Modifier.fillMaxSize(),
-                    color = Color(0xFF070A0F)
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(20.dp),
-                        verticalArrangement = Arrangement.Center
-                    ) {
-                        Text(
-                            text = "App Caught Launch Crash",
-                            style = MaterialTheme.typography.headlineSmall,
-                            color = Color(0xFFFF5252),
-                            fontWeight = FontWeight.Bold
-                        )
-                        Spacer(modifier = Modifier.height(10.dp))
-                        Text(
-                            text = msg,
-                            color = Color.White,
-                            style = MaterialTheme.typography.bodyMedium
-                        )
+            FootballVisionApp(
+                onEnterPortraitSetup = {
+                    try {
+                        setPortraitLocked()
+                    } catch (_: Throwable) {
+                    }
+                },
+                onEnterLandscapeCapture = {
+                    try {
+                        setLandscapeUnlocked()
+                    } catch (_: Throwable) {
                     }
                 }
-            }
+            )
         }
     }
-
+}
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -161,7 +152,10 @@ fun FootballVisionApp(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
         if (granted) {
-            calibrationTracker.reset()
+            try {
+                calibrationTracker.reset()
+            } catch (_: Throwable) {
+            }
             calibration = BallCalibrationState()
             poseHistory.clear()
             onEnterLandscapeCapture()
@@ -175,7 +169,11 @@ fun FootballVisionApp(
         if (uri != null) {
             importedVideoUri = uri
             onEnterLandscapeCapture()
-            repSummary = BiomechanicsCoach.summarizeRep(config, poseHistory.toList())
+            repSummary = try {
+                BiomechanicsCoach.summarizeRep(config, poseHistory.toList())
+            } catch (_: Throwable) {
+                null
+            }
             screen = AppScreen.POST_REP_FEEDBACK
         }
     }
@@ -220,29 +218,42 @@ fun FootballVisionApp(
                         onToggleRecord = { videoCapture ->
                             val current = activeRecording
                             if (current != null) {
-                                current.stop()
+                                try {
+                                    current.stop()
+                                } catch (_: Throwable) {
+                                }
                                 activeRecording = null
-                                repSummary = BiomechanicsCoach.summarizeRep(config, poseHistory.toList())
+                                repSummary = try {
+                                    BiomechanicsCoach.summarizeRep(config, poseHistory.toList())
+                                } catch (_: Throwable) {
+                                    null
+                                }
                                 screen = AppScreen.POST_REP_FEEDBACK
                             } else if (videoCapture != null) {
                                 poseHistory.clear()
-                                val outFile = File(
-                                    context.cacheDir,
-                                    "rep_${System.currentTimeMillis()}.mp4"
-                                )
-                                val outputOptions = FileOutputOptions.Builder(outFile).build()
-                                val recording = videoCapture.output
-                                    .prepareRecording(context, outputOptions)
-                                    .start(ContextCompat.getMainExecutor(context)) { event ->
-                                        if (event is VideoRecordEvent.Finalize) {
-                                            activeRecording = null
+                                try {
+                                    val outFile = File(
+                                        context.cacheDir,
+                                        "rep_${System.currentTimeMillis()}.mp4"
+                                    )
+                                    val outputOptions = FileOutputOptions.Builder(outFile).build()
+                                    val recording = videoCapture.output
+                                        .prepareRecording(context, outputOptions)
+                                        .start(ContextCompat.getMainExecutor(context)) { event ->
+                                            if (event is VideoRecordEvent.Finalize) {
+                                                activeRecording = null
+                                            }
                                         }
-                                    }
-                                activeRecording = recording
+                                    activeRecording = recording
+                                } catch (_: Throwable) {
+                                }
                             }
                         },
                         onBackToSetup = {
-                            activeRecording?.stop()
+                            try {
+                                activeRecording?.stop()
+                            } catch (_: Throwable) {
+                            }
                             activeRecording = null
                             onEnterPortraitSetup()
                             screen = AppScreen.PORTRAIT_SETUP
@@ -252,12 +263,27 @@ fun FootballVisionApp(
             }
 
             AppScreen.POST_REP_FEEDBACK -> {
+                val fallbackSummary = remember(config) {
+                    try {
+                        BiomechanicsCoach.summarizeRep(config, emptyList())
+                    } catch (_: Throwable) {
+                        RepAnalysisSummary(
+                            intendedSummary = "${config.foot.label} • ${config.skill.label} • ${config.spinType.label}",
+                            detectedSummary = "Ready for rep review",
+                            trackedFrames = 0,
+                            oneFixCue = "Keep your planted foot beside the ball and follow through toward your target."
+                        )
+                    }
+                }
                 PostRepFeedbackScreen(
                     config = config,
-                    summary = repSummary ?: BiomechanicsCoach.summarizeRep(config, emptyList()),
+                    summary = repSummary ?: fallbackSummary,
                     importedUri = importedVideoUri,
                     onRecordAgain = {
-                        calibrationTracker.reset()
+                        try {
+                            calibrationTracker.reset()
+                        } catch (_: Throwable) {
+                        }
                         calibration = BallCalibrationState()
                         poseHistory.clear()
                         onEnterLandscapeCapture()
@@ -419,28 +445,44 @@ private fun LandscapeCaptureScreen(
     var overlayViewRef by remember { mutableStateOf<StickmanOverlayView?>(null) }
 
     val poseAnalyzer = remember {
-        Pose33Analyzer(context) { result, _ ->
-            val landmarks = result.landmarks().firstOrNull()
-            if (landmarks != null && landmarks.size >= 33) {
-                val points = landmarks.map { it.x() to it.y() }
-                onPoseCaptured(points)
-                overlayViewRef?.updatePose(points)
+        try {
+            Pose33Analyzer(context) { result, _ ->
+                try {
+                    val landmarks = result.landmarks().firstOrNull()
+                    if (landmarks != null && landmarks.size >= 33) {
+                        val points = landmarks.map { it.x() to it.y() }
+                        onPoseCaptured(points)
+                        overlayViewRef?.updatePose(points)
+                    }
+                } catch (_: Throwable) {
+                }
             }
+        } catch (_: Throwable) {
+            null
         }
     }
 
     LaunchedEffect(calibration.isLocked, calibration.progress) {
-        overlayViewRef?.updateCalibration(
-            active = !calibration.isLocked && !isRecording,
-            progress = calibration.progress,
-            locked = calibration.isLocked
-        )
+        try {
+            overlayViewRef?.updateCalibration(
+                active = !calibration.isLocked && !isRecording,
+                progress = calibration.progress,
+                locked = calibration.isLocked
+            )
+        } catch (_: Throwable) {
+        }
     }
 
     DisposableEffect(Unit) {
         onDispose {
-            poseAnalyzer.close()
-            cameraExecutor.shutdown()
+            try {
+                poseAnalyzer?.close()
+            } catch (_: Throwable) {
+            }
+            try {
+                cameraExecutor.shutdown()
+            } catch (_: Throwable) {
+            }
         }
     }
 
@@ -454,50 +496,60 @@ private fun LandscapeCaptureScreen(
                         android.widget.FrameLayout.LayoutParams.MATCH_PARENT
                     )
                 }
-                val overlay = StickmanOverlayView(ctx).apply {
-                    layoutParams = android.widget.FrameLayout.LayoutParams(
-                        android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
-                        android.widget.FrameLayout.LayoutParams.MATCH_PARENT
-                    )
+                val overlay = try {
+                    StickmanOverlayView(ctx).apply {
+                        layoutParams = android.widget.FrameLayout.LayoutParams(
+                            android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
+                            android.widget.FrameLayout.LayoutParams.MATCH_PARENT
+                        )
+                    }
+                } catch (_: Throwable) {
+                    null
                 }
                 overlayViewRef = overlay
                 container.addView(previewView)
-                container.addView(overlay)
+                if (overlay != null) container.addView(overlay)
 
                 val cameraProviderFuture = ProcessCameraProvider.getInstance(ctx)
                 cameraProviderFuture.addListener({
-                    val cameraProvider = cameraProviderFuture.get()
-                    val preview = Preview.Builder().build().also {
-                        it.setSurfaceProvider(previewView.surfaceProvider)
-                    }
-                    val recorder = Recorder.Builder()
-                        .setQualitySelector(QualitySelector.from(Quality.FHD))
-                        .build()
-                    val vidCap = VideoCapture.withOutput(recorder)
-                    videoCapture = vidCap
-
-                    val analyzer = ImageAnalysis.Builder()
-                        .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
-                        .build().also { useCase ->
-                            useCase.setAnalyzer(cameraExecutor) { imageProxy: ImageProxy ->
-                                val bitmap: Bitmap = imageProxy.toBitmap()
-                                if (!calibration.isLocked && !isRecording) {
-                                    val updated = ballTracker.updateFromFrame(bitmap)
-                                    onCalibrationUpdate(updated)
-                                }
-                                poseAnalyzer.analyzeBitmap(bitmap, System.currentTimeMillis())
-                                imageProxy.close()
-                            }
+                    try {
+                        val cameraProvider = cameraProviderFuture.get()
+                        val preview = Preview.Builder().build().also {
+                            it.setSurfaceProvider(previewView.surfaceProvider)
                         }
+                        val recorder = Recorder.Builder()
+                            .setQualitySelector(QualitySelector.from(Quality.FHD))
+                            .build()
+                        val vidCap = VideoCapture.withOutput(recorder)
+                        videoCapture = vidCap
 
-                    cameraProvider.unbindAll()
-                    cameraProvider.bindToLifecycle(
-                        lifecycleOwner,
-                        CameraSelector.DEFAULT_BACK_CAMERA,
-                        preview,
-                        vidCap,
-                        analyzer
-                    )
+                        val analyzer = ImageAnalysis.Builder()
+                            .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+                            .build().also { useCase ->
+                                useCase.setAnalyzer(cameraExecutor) { imageProxy: ImageProxy ->
+                                    try {
+                                        val bitmap: Bitmap = imageProxy.toBitmap()
+                                        if (!calibration.isLocked && !isRecording) {
+                                            val updated = ballTracker.updateFromFrame(bitmap)
+                                            onCalibrationUpdate(updated)
+                                        }
+                                        poseAnalyzer?.analyzeBitmap(bitmap, System.currentTimeMillis())
+                                    } catch (_: Throwable) {
+                                    }
+                                    imageProxy.close()
+                                }
+                            }
+
+                        cameraProvider.unbindAll()
+                        cameraProvider.bindToLifecycle(
+                            lifecycleOwner,
+                            CameraSelector.DEFAULT_BACK_CAMERA,
+                            preview,
+                            vidCap,
+                            analyzer
+                        )
+                    } catch (_: Throwable) {
+                    }
                 }, ContextCompat.getMainExecutor(ctx))
 
                 container
