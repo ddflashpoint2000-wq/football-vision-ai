@@ -3,7 +3,6 @@ package com.footballvision.ai
 import android.Manifest
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
-import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
@@ -14,8 +13,6 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.core.CameraSelector
-import androidx.camera.core.ImageAnalysis
-import androidx.camera.core.ImageProxy
 import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.video.FileOutputOptions
@@ -25,7 +22,9 @@ import androidx.camera.video.Recorder
 import androidx.camera.video.Recording
 import androidx.camera.video.VideoCapture
 import androidx.camera.video.VideoRecordEvent
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -50,15 +49,15 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -66,21 +65,38 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import com.footballvision.ai.model.BallCalibrationState
-import com.footballvision.ai.model.DrillConfig
-import com.footballvision.ai.model.FootballSkill
-import com.footballvision.ai.model.FootChoice
-import com.footballvision.ai.model.RepAnalysisSummary
-import com.footballvision.ai.model.SpinFlightType
-import com.footballvision.ai.ui.StrikeBlueprintCard
 import java.io.File
-import java.util.concurrent.Executors
 
 private enum class AppScreen {
     PORTRAIT_SETUP,
     LANDSCAPE_CAPTURE,
     POST_REP_FEEDBACK
 }
+
+private enum class FootOption(val label: String) {
+    RIGHT("Right Foot"),
+    LEFT("Left Foot")
+}
+
+private enum class SkillOption(val label: String) {
+    FINISHING("Finishing"),
+    PASSING("Passing"),
+    DRIBBLING("Dribbling"),
+    FIRST_TOUCH("First Touch")
+}
+
+private enum class FlightOption(val label: String) {
+    CURL_IN("Curl In"),
+    KNUCKLE("Knuckle"),
+    DRIVEN("Driven"),
+    LOFTED("Lofted")
+}
+
+private data class SimpleDrillConfig(
+    val foot: FootOption = FootOption.RIGHT,
+    val skill: SkillOption = SkillOption.FINISHING,
+    val flight: FlightOption = FlightOption.CURL_IN
+)
 
 class MainActivity : ComponentActivity() {
 
@@ -139,25 +155,15 @@ fun FootballVisionApp(
     val isLandscapeNow = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
 
     var screen by remember { mutableStateOf(AppScreen.PORTRAIT_SETUP) }
-    var config by remember { mutableStateOf(DrillConfig()) }
-    var calibration by remember { mutableStateOf(BallCalibrationState()) }
+    var config by remember { mutableStateOf(SimpleDrillConfig()) }
     var activeRecording by remember { mutableStateOf<Recording?>(null) }
     var importedVideoUri by remember { mutableStateOf<Uri?>(null) }
-    var repSummary by remember { mutableStateOf<RepAnalysisSummary?>(null) }
-    val poseHistory = remember { mutableStateListOf<List<Pair<Float, Float>>>() }
-
-    val calibrationTracker = remember { BallCalibrationTracker() }
+    var recordedFilePath by remember { mutableStateOf<String?>(null) }
 
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
         if (granted) {
-            try {
-                calibrationTracker.reset()
-            } catch (_: Throwable) {
-            }
-            calibration = BallCalibrationState()
-            poseHistory.clear()
             onEnterLandscapeCapture()
             screen = AppScreen.LANDSCAPE_CAPTURE
         }
@@ -168,12 +174,7 @@ fun FootballVisionApp(
     ) { uri: Uri? ->
         if (uri != null) {
             importedVideoUri = uri
-            onEnterLandscapeCapture()
-            repSummary = try {
-                BiomechanicsCoach.summarizeRep(config, poseHistory.toList())
-            } catch (_: Throwable) {
-                null
-            }
+            recordedFilePath = null
             screen = AppScreen.POST_REP_FEEDBACK
         }
     }
@@ -208,14 +209,8 @@ fun FootballVisionApp(
                 } else {
                     LandscapeCaptureScreen(
                         config = config,
-                        calibration = calibration,
                         isRecording = activeRecording != null,
-                        onCalibrationUpdate = { calibration = it },
-                        onPoseCaptured = { points ->
-                            poseHistory.add(points)
-                            if (poseHistory.size > 180) poseHistory.removeAt(0)
-                        },
-                        onToggleRecord = { videoCapture ->
+                        onToggleRecord = { videoCapture, currentFile ->
                             val current = activeRecording
                             if (current != null) {
                                 try {
@@ -223,14 +218,11 @@ fun FootballVisionApp(
                                 } catch (_: Throwable) {
                                 }
                                 activeRecording = null
-                                repSummary = try {
-                                    BiomechanicsCoach.summarizeRep(config, poseHistory.toList())
-                                } catch (_: Throwable) {
-                                    null
-                                }
+                                recordedFilePath = currentFile?.absolutePath
+                                importedVideoUri = null
+                                onEnterPortraitSetup()
                                 screen = AppScreen.POST_REP_FEEDBACK
                             } else if (videoCapture != null) {
-                                poseHistory.clear()
                                 try {
                                     val outFile = File(
                                         context.cacheDir,
@@ -263,31 +255,12 @@ fun FootballVisionApp(
             }
 
             AppScreen.POST_REP_FEEDBACK -> {
-                val fallbackSummary = remember(config) {
-                    try {
-                        BiomechanicsCoach.summarizeRep(config, emptyList())
-                    } catch (_: Throwable) {
-                        RepAnalysisSummary(
-                            intendedSummary = "${config.foot.label} • ${config.skill.label} • ${config.spinType.label}",
-                            detectedSummary = "Ready for rep review",
-                            trackedFrames = 0,
-                            oneFixCue = "Keep your planted foot beside the ball and follow through toward your target."
-                        )
-                    }
-                }
                 PostRepFeedbackScreen(
                     config = config,
-                    summary = repSummary ?: fallbackSummary,
                     importedUri = importedVideoUri,
+                    recordedPath = recordedFilePath,
                     onRecordAgain = {
-                        try {
-                            calibrationTracker.reset()
-                        } catch (_: Throwable) {
-                        }
-                        calibration = BallCalibrationState()
-                        poseHistory.clear()
-                        onEnterLandscapeCapture()
-                        screen = AppScreen.LANDSCAPE_CAPTURE
+                        permissionLauncher.launch(Manifest.permission.CAMERA)
                     },
                     onChangeDrill = {
                         onEnterPortraitSetup()
@@ -302,8 +275,8 @@ fun FootballVisionApp(
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun PortraitSetupScreen(
-    config: DrillConfig,
-    onConfigChange: (DrillConfig) -> Unit,
+    config: SimpleDrillConfig,
+    onConfigChange: (SimpleDrillConfig) -> Unit,
     onStartLandscapeRecord: () -> Unit,
     onImportVideo: () -> Unit
 ) {
@@ -321,14 +294,14 @@ private fun PortraitSetupScreen(
             fontWeight = FontWeight.Bold
         )
         Text(
-            text = "Pick your foot, skill, and ball flight in portrait — then turn horizontal to film.",
+            text = "Choose your foot, skill, and ball flight, then record in landscape or import a clip.",
             style = MaterialTheme.typography.bodyMedium,
             color = Color(0xFF94A3B8)
         )
 
         Text("1. Which foot?", color = Color.White, fontWeight = FontWeight.SemiBold)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            FootChoice.entries.forEach { foot ->
+            FootOption.entries.forEach { foot ->
                 FilterChip(
                     selected = config.foot == foot,
                     onClick = { onConfigChange(config.copy(foot = foot)) },
@@ -337,12 +310,12 @@ private fun PortraitSetupScreen(
             }
         }
 
-        Text("2. What are you working on?", color = Color.White, fontWeight = FontWeight.SemiBold)
+        Text("2. Skill focus", color = Color.White, fontWeight = FontWeight.SemiBold)
         FlowRow(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            FootballSkill.entries.forEach { skill ->
+            SkillOption.entries.forEach { skill ->
                 FilterChip(
                     selected = config.skill == skill,
                     onClick = { onConfigChange(config.copy(skill = skill)) },
@@ -351,21 +324,21 @@ private fun PortraitSetupScreen(
             }
         }
 
-        Text("3. Ball flight / spin intent", color = Color.White, fontWeight = FontWeight.SemiBold)
+        Text("3. Ball flight intent", color = Color.White, fontWeight = FontWeight.SemiBold)
         FlowRow(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            SpinFlightType.entries.forEach { spin ->
+            FlightOption.entries.forEach { flight ->
                 FilterChip(
-                    selected = config.spinType == spin,
-                    onClick = { onConfigChange(config.copy(spinType = spin)) },
-                    label = { Text(spin.label) }
+                    selected = config.flight == flight,
+                    onClick = { onConfigChange(config.copy(flight = flight)) },
+                    label = { Text(flight.label) }
                 )
             }
         }
 
-        StrikeBlueprintCard(config = config)
+        SimpleStrikeGuideCard(config = config)
 
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -379,7 +352,7 @@ private fun PortraitSetupScreen(
                 shape = RoundedCornerShape(12.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF00C853))
             ) {
-                Text("Record (Horizontal)", color = Color.Black, fontWeight = FontWeight.Bold)
+                Text("Record Clip", color = Color.Black, fontWeight = FontWeight.Bold)
             }
 
             OutlinedButton(
@@ -396,8 +369,52 @@ private fun PortraitSetupScreen(
 }
 
 @Composable
+private fun SimpleStrikeGuideCard(config: SimpleDrillConfig) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(Color(0xFF121821), RoundedCornerShape(16.dp))
+            .border(1.dp, Color(0xFF263244), RoundedCornerShape(16.dp))
+            .padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Text(
+            text = "${config.foot.label} • ${config.skill.label} • ${config.flight.label}",
+            color = Color(0xFF00E676),
+            fontWeight = FontWeight.Bold
+        )
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(120.dp)
+                .background(Color(0xFF0B0F15), RoundedCornerShape(12.dp)),
+            contentAlignment = Alignment.Center
+        ) {
+            Canvas(modifier = Modifier.size(92.dp)) {
+                val r = size.minDimension * 0.42f
+                val c = Offset(size.width / 2f, size.height / 2f)
+                drawCircle(color = Color(0xFFF8FAFC), radius = r, center = c)
+                drawCircle(color = Color(0xFF1E293B), radius = r, center = c, style = Stroke(3f))
+                val targetShift = when (config.flight) {
+                    FlightOption.CURL_IN -> Offset(r * 0.35f, -r * 0.1f)
+                    FlightOption.KNUCKLE -> Offset(0f, 0f)
+                    FlightOption.DRIVEN -> Offset(0f, r * 0.25f)
+                    FlightOption.LOFTED -> Offset(0f, -r * 0.35f)
+                }
+                drawCircle(color = Color(0xFFFF3D00), radius = r * 0.22f, center = c + targetShift)
+            }
+        }
+        Text(
+            text = "Plant your non-kicking foot comfortably beside the ball and follow through cleanly toward your target.",
+            style = MaterialTheme.typography.bodySmall,
+            color = Color(0xFFCBD5E1)
+        )
+    }
+}
+
+@Composable
 private fun RotateToLandscapePrompt(
-    config: DrillConfig,
+    config: SimpleDrillConfig,
     onBackToSetup: () -> Unit
 ) {
     Column(
@@ -415,7 +432,7 @@ private fun RotateToLandscapePrompt(
         )
         Spacer(modifier = Modifier.height(10.dp))
         Text(
-            text = "Horizontal view frames the goal, group, or dribbling lane alongside your 33-point body movement for ${config.skill.label.lowercase()}.",
+            text = "Rotate your Pixel 9 to landscape to frame your ${config.skill.label.lowercase()} rep.",
             style = MaterialTheme.typography.bodyMedium,
             color = Color(0xFFCBD5E1)
         )
@@ -428,59 +445,22 @@ private fun RotateToLandscapePrompt(
 
 @Composable
 private fun LandscapeCaptureScreen(
-    config: DrillConfig,
-    calibration: BallCalibrationState,
+    config: SimpleDrillConfig,
     isRecording: Boolean,
-    onCalibrationUpdate: (BallCalibrationState) -> Unit,
-    onPoseCaptured: (List<Pair<Float, Float>>) -> Unit,
-    onToggleRecord: (VideoCapture<Recorder>?) -> Unit,
+    onToggleRecord: (VideoCapture<Recorder>?, File?) -> Unit,
     onBackToSetup: () -> Unit
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
-    val cameraExecutor = remember { Executors.newSingleThreadExecutor() }
-    val ballTracker = remember { BallCalibrationTracker() }
 
     var videoCapture by remember { mutableStateOf<VideoCapture<Recorder>?>(null) }
-    var overlayViewRef by remember { mutableStateOf<StickmanOverlayView?>(null) }
-
-    val poseAnalyzer = remember {
-        try {
-            Pose33Analyzer(context) { result, _ ->
-                try {
-                    val landmarks = result.landmarks().firstOrNull()
-                    if (landmarks != null && landmarks.size >= 33) {
-                        val points = landmarks.map { it.x() to it.y() }
-                        onPoseCaptured(points)
-                        overlayViewRef?.updatePose(points)
-                    }
-                } catch (_: Throwable) {
-                }
-            }
-        } catch (_: Throwable) {
-            null
-        }
-    }
-
-    LaunchedEffect(calibration.isLocked, calibration.progress) {
-        try {
-            overlayViewRef?.updateCalibration(
-                active = !calibration.isLocked && !isRecording,
-                progress = calibration.progress,
-                locked = calibration.isLocked
-            )
-        } catch (_: Throwable) {
-        }
-    }
+    var latestFile by remember { mutableStateOf<File?>(null) }
+    var cameraProviderRef by remember { mutableStateOf<ProcessCameraProvider?>(null) }
 
     DisposableEffect(Unit) {
         onDispose {
             try {
-                poseAnalyzer?.close()
-            } catch (_: Throwable) {
-            }
-            try {
-                cameraExecutor.shutdown()
+                cameraProviderRef?.unbindAll()
             } catch (_: Throwable) {
             }
         }
@@ -489,31 +469,12 @@ private fun LandscapeCaptureScreen(
     Box(modifier = Modifier.fillMaxSize()) {
         AndroidView(
             factory = { ctx ->
-                val container = android.widget.FrameLayout(ctx)
-                val previewView = androidx.camera.view.PreviewView(ctx).apply {
-                    layoutParams = android.widget.FrameLayout.LayoutParams(
-                        android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
-                        android.widget.FrameLayout.LayoutParams.MATCH_PARENT
-                    )
-                }
-                val overlay = try {
-                    StickmanOverlayView(ctx).apply {
-                        layoutParams = android.widget.FrameLayout.LayoutParams(
-                            android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
-                            android.widget.FrameLayout.LayoutParams.MATCH_PARENT
-                        )
-                    }
-                } catch (_: Throwable) {
-                    null
-                }
-                overlayViewRef = overlay
-                container.addView(previewView)
-                if (overlay != null) container.addView(overlay)
-
+                val previewView = androidx.camera.view.PreviewView(ctx)
                 val cameraProviderFuture = ProcessCameraProvider.getInstance(ctx)
                 cameraProviderFuture.addListener({
                     try {
                         val cameraProvider = cameraProviderFuture.get()
+                        cameraProviderRef = cameraProvider
                         val preview = Preview.Builder().build().also {
                             it.setSurfaceProvider(previewView.surfaceProvider)
                         }
@@ -523,36 +484,17 @@ private fun LandscapeCaptureScreen(
                         val vidCap = VideoCapture.withOutput(recorder)
                         videoCapture = vidCap
 
-                        val analyzer = ImageAnalysis.Builder()
-                            .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
-                            .build().also { useCase ->
-                                useCase.setAnalyzer(cameraExecutor) { imageProxy: ImageProxy ->
-                                    try {
-                                        val bitmap: Bitmap = imageProxy.toBitmap()
-                                        if (!calibration.isLocked && !isRecording) {
-                                            val updated = ballTracker.updateFromFrame(bitmap)
-                                            onCalibrationUpdate(updated)
-                                        }
-                                        poseAnalyzer?.analyzeBitmap(bitmap, System.currentTimeMillis())
-                                    } catch (_: Throwable) {
-                                    }
-                                    imageProxy.close()
-                                }
-                            }
-
                         cameraProvider.unbindAll()
                         cameraProvider.bindToLifecycle(
                             lifecycleOwner,
                             CameraSelector.DEFAULT_BACK_CAMERA,
                             preview,
-                            vidCap,
-                            analyzer
+                            vidCap
                         )
                     } catch (_: Throwable) {
                     }
                 }, ContextCompat.getMainExecutor(ctx))
-
-                container
+                previewView
             },
             modifier = Modifier.fillMaxSize()
         )
@@ -565,25 +507,23 @@ private fun LandscapeCaptureScreen(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "${config.foot.label} • ${config.skill.label} • ${config.spinType.label}",
-                    color = Color.White,
-                    fontWeight = FontWeight.Bold
-                )
-                Text(
-                    text = calibration.statusText,
-                    color = if (calibration.isLocked) Color(0xFF00E676) else Color(0xFFFFD54F),
-                    style = MaterialTheme.typography.bodySmall
-                )
-            }
+            Text(
+                text = "${config.foot.label} • ${config.skill.label} • ${config.flight.label}",
+                color = Color.White,
+                fontWeight = FontWeight.Bold
+            )
             OutlinedButton(onClick = onBackToSetup) {
                 Text("Setup", color = Color.White)
             }
         }
 
         Button(
-            onClick = { onToggleRecord(videoCapture) },
+            onClick = {
+                if (!isRecording) {
+                    latestFile = File(context.cacheDir, "rep_${System.currentTimeMillis()}.mp4")
+                }
+                onToggleRecord(videoCapture, latestFile)
+            },
             modifier = Modifier
                 .align(Alignment.BottomEnd)
                 .padding(20.dp)
@@ -594,7 +534,7 @@ private fun LandscapeCaptureScreen(
             )
         ) {
             Text(
-                text = if (isRecording) "Stop & Analyze" else "Start Record",
+                text = if (isRecording) "Stop Recording" else "Start Record",
                 color = Color.Black,
                 fontWeight = FontWeight.Bold
             )
@@ -604,9 +544,9 @@ private fun LandscapeCaptureScreen(
 
 @Composable
 private fun PostRepFeedbackScreen(
-    config: DrillConfig,
-    summary: RepAnalysisSummary,
+    config: SimpleDrillConfig,
     importedUri: Uri?,
+    recordedPath: String?,
     onRecordAgain: () -> Unit,
     onChangeDrill: () -> Unit
 ) {
@@ -618,52 +558,27 @@ private fun PostRepFeedbackScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Text(
-            text = "Rep Breakdown",
+            text = "Clip Ready",
             style = MaterialTheme.typography.headlineSmall,
             color = Color.White,
             fontWeight = FontWeight.Bold
         )
         Text(
-            text = "Intended: ${summary.intendedSummary}",
-            color = Color(0xFF94A3B8)
-        )
-        Text(
-            text = "Detected: ${summary.detectedSummary} (${summary.trackedFrames} pose frames)",
+            text = "Setup: ${config.foot.label} • ${config.skill.label} • ${config.flight.label}",
             color = Color(0xFF00E676),
             fontWeight = FontWeight.SemiBold
         )
-        if (importedUri != null) {
-            Text(
-                text = "Source: Imported clip",
-                style = MaterialTheme.typography.bodySmall,
-                color = Color(0xFF64748B)
-            )
-        }
-
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(Color(0xFF16202C), RoundedCornerShape(12.dp))
-                .padding(14.dp)
-        ) {
-            Column {
-                Text(
-                    text = "1 Fix For Your Next Rep",
-                    color = Color(0xFFFFD54F),
-                    fontWeight = FontWeight.Bold
-                )
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = summary.oneFixCue,
-                    color = Color.White
-                )
-            }
-        }
-
-        StrikeBlueprintCard(
-            config = config,
-            title = "Target Ball & Boot Zone Reference"
+        Text(
+            text = when {
+                recordedPath != null -> "Saved clip: $recordedPath"
+                importedUri != null -> "Imported clip: $importedUri"
+                else -> "Ready for next rep"
+            },
+            style = MaterialTheme.typography.bodySmall,
+            color = Color(0xFF94A3B8)
         )
+
+        SimpleStrikeGuideCard(config = config)
 
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -676,7 +591,7 @@ private fun PostRepFeedbackScreen(
                     .height(50.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF00C853))
             ) {
-                Text("Next Rep", color = Color.Black, fontWeight = FontWeight.Bold)
+                Text("Record Again", color = Color.Black, fontWeight = FontWeight.Bold)
             }
             OutlinedButton(
                 onClick = onChangeDrill,
