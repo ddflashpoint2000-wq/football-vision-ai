@@ -7,17 +7,10 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.view.View
 import com.footballvision.ai.model.BallCalibrationState
-import com.footballvision.ai.model.BallStrikeQuadrant
-import com.footballvision.ai.model.BootContactZone
 import com.footballvision.ai.model.DrillConfig
 import com.footballvision.ai.model.FootChoice
 import com.footballvision.ai.model.RepAnalysisSummary
 import com.footballvision.ai.model.SpinFlightType
-import com.google.mediapipe.framework.image.BitmapImageBuilder
-import com.google.mediapipe.tasks.core.BaseOptions
-import com.google.mediapipe.tasks.vision.core.RunningMode
-import com.google.mediapipe.tasks.vision.poselandmarker.PoseLandmarker
-import com.google.mediapipe.tasks.vision.poselandmarker.PoseLandmarkerResult
 import kotlin.math.abs
 import kotlin.math.hypot
 
@@ -30,8 +23,14 @@ class BallCalibrationTracker {
     }
 
     fun updateFromFrame(bitmap: Bitmap): BallCalibrationState {
-        val w = bitmap.width
-        val h = bitmap.height
+        val safeBitmap = if (bitmap.config == Bitmap.Config.HARDWARE) {
+            bitmap.copy(Bitmap.Config.ARGB_8888, false)
+        } else {
+            bitmap
+        }
+
+        val w = safeBitmap.width
+        val h = safeBitmap.height
         val boxW = (w * 0.36f).toInt().coerceAtLeast(16)
         val boxH = (h * 0.36f).toInt().coerceAtLeast(16)
         val startX = ((w - boxW) / 2).coerceAtLeast(0)
@@ -44,7 +43,7 @@ class BallCalibrationTracker {
 
         for (y in startY until (startY + boxH) step step) {
             for (x in startX until (startX + boxW) step step) {
-                val px = bitmap.getPixel(x, y)
+                val px = safeBitmap.getPixel(x, y)
                 val r = Color.red(px)
                 val g = Color.green(px)
                 val b = Color.blue(px)
@@ -85,44 +84,16 @@ class BallCalibrationTracker {
 }
 
 class Pose33Analyzer(
-    context: Context,
-    modelAssetPath: String = "pose_landmarker_full.task",
-    private val onResult: (PoseLandmarkerResult, Long) -> Unit
+    @Suppress("UNUSED_PARAMETER") context: Context,
+    @Suppress("UNUSED_PARAMETER") modelAssetPath: String = "pose_landmarker_full.task",
+    @Suppress("UNUSED_PARAMETER") private val onResult: (Any?, Long) -> Unit = { _, _ -> }
 ) {
-    private var poseLandmarker: PoseLandmarker? = null
-
-    init {
-        try {
-            val baseOptions = BaseOptions.builder()
-                .setModelAssetPath(modelAssetPath)
-                .build()
-            val options = PoseLandmarker.PoseLandmarkerOptions.builder()
-                .setBaseOptions(baseOptions)
-                .setRunningMode(RunningMode.LIVE_STREAM)
-                .setNumPoses(1)
-                                .setMinPoseDetectionConfidence(0.5f)
-                .setMinPosePresenceConfidence(0.5f)
-                .setMinTrackingConfidence(0.5f)
-                .setResultListener { result, _ ->
-                    onResult(result, android.os.SystemClock.uptimeMillis())
-                }
-                .build()
-            poseLandmarker = PoseLandmarker.createFromOptions(context, options)
-        } catch (_: Exception) {
-            // Keeps camera running safely if .task asset is not bundled yet
-        }
-    }
-
-
     fun analyzeBitmap(bitmap: Bitmap, timestampMs: Long) {
-        val landmarker = poseLandmarker ?: return
-        val mpImage = BitmapImageBuilder(bitmap).build()
-        landmarker.detectAsync(mpImage, timestampMs)
+        // Pose landmarker stubbed while stabilizing build & launch
     }
 
     fun close() {
-        poseLandmarker?.close()
-        poseLandmarker = null
+        // Nothing to release
     }
 }
 
