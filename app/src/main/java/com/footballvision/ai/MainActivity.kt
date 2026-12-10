@@ -43,6 +43,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
@@ -56,6 +57,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -64,7 +66,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Fill
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -77,6 +84,9 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlinx.coroutines.delay
 import java.io.File
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sin
 
 private val BgDark = Color(0xFF060B0E)
 private val CardDark = Color(0xFF0E161C)
@@ -280,37 +290,14 @@ fun FootballVisionFlowApp(
                 } else {
                     CaptureScreen(
                         selection = selection,
-                        isRecording = activeRecording != null,
-                        onToggleRecord = { videoCapture, targetFile ->
-                            val current = activeRecording
-                            if (current != null) {
-                                try {
-                                    current.stop()
-                                } catch (_: Throwable) {
-                                }
-                                activeRecording = null
-                                recordedPath = targetFile?.absolutePath
-                                importedUri = null
-                                onLockPortrait()
-                                step = FlowStep.POST_REP
-                            } else if (videoCapture != null) {
-                                try {
-                                    val file = File(
-                                        context.cacheDir,
-                                        "football_rep_${System.currentTimeMillis()}.mp4"
-                                    )
-                                    val options = FileOutputOptions.Builder(file).build()
-                                    val recording = videoCapture.output
-                                        .prepareRecording(context, options)
-                                        .start(ContextCompat.getMainExecutor(context)) { event ->
-                                            if (event is VideoRecordEvent.Finalize) {
-                                                activeRecording = null
-                                            }
-                                        }
-                                    activeRecording = recording
-                                } catch (_: Throwable) {
-                                }
-                            }
+                        activeRecording = activeRecording,
+                        onRecordingChanged = { activeRecording = it },
+                        onRecordingFinished = { savedFilePath ->
+                            activeRecording = null
+                            recordedPath = savedFilePath
+                            importedUri = null
+                            onLockPortrait()
+                            step = FlowStep.POST_REP
                         },
                         onBack = {
                             try {
@@ -720,7 +707,7 @@ private fun FlightSelectScreen(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(58.dp)
+                        .height(56.dp)
                         .background(
                             color = if (selected) CardSelected else CardDark.copy(alpha = 0.92f),
                             shape = RoundedCornerShape(18.dp)
@@ -849,41 +836,148 @@ private fun TopNavRow(
     }
 }
 
+private fun buildPolygonPath(center: Offset, radius: Float, sides: Int, angleOffsetDeg: Float): Path {
+    val path = Path()
+    for (i in 0 until sides) {
+        val rad = ((angleOffsetDeg + i * (360f / sides)) * PI / 180.0).toFloat()
+        val x = center.x + radius * cos(rad)
+        val y = center.y + radius * sin(rad)
+        if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+    }
+    path.close()
+    return path
+}
+
 @Composable
 private fun BallContactPreview(flight: BallFlightChoice) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .background(CardDark, RoundedCornerShape(16.dp))
+            .background(
+                brush = Brush.horizontalGradient(
+                    colors = listOf(Color(0xFF0C151B), Color(0xFF122029))
+                ),
+                shape = RoundedCornerShape(16.dp)
+            )
             .border(1.dp, BorderIdle, RoundedCornerShape(16.dp))
             .padding(12.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+        verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
+            horizontalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            Canvas(modifier = Modifier.size(56.dp)) {
+            Canvas(modifier = Modifier.size(76.dp)) {
                 val r = size.minDimension * 0.42f
-                val c = Offset(size.width / 2f, size.height / 2f)
-                drawCircle(color = Color(0xFFF8FAFC), radius = r, center = c)
-                drawCircle(color = Color(0xFF1E293B), radius = r, center = c, style = Stroke(2.5f))
-                val shift = when (flight) {
-                    BallFlightChoice.CURL_IN -> Offset(r * 0.35f, -r * 0.08f)
-                    BallFlightChoice.KNUCKLE -> Offset(0f, 0f)
-                    BallFlightChoice.DRIVEN -> Offset(0f, r * 0.25f)
-                    BallFlightChoice.LOFTED -> Offset(0f, -r * 0.32f)
+                val c = Offset(size.width * 0.5f, size.height * 0.5f)
+                val spherePath = Path().apply { addOval(androidx.compose.ui.geometry.Rect(c.x - r, c.y - r, c.x + r, c.y + r)) }
+
+                // Ground contact shadow
+                drawOval(
+                    color = Color(0x66000000),
+                    topLeft = Offset(c.x - r * 0.72f, c.y + r * 0.88f),
+                    size = androidx.compose.ui.geometry.Size(r * 1.44f, r * 0.34f)
+                )
+
+                clipPath(spherePath) {
+                    // 3D lit sphere base
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = listOf(
+                                Color(0xFFFFFFFF),
+                                Color(0xFFE6ECF2),
+                                Color(0xFF9FB0BE),
+                                Color(0xFF3A4954)
+                            ),
+                            center = Offset(c.x - r * 0.32f, c.y - r * 0.34f),
+                            radius = r * 1.45f
+                        ),
+                        radius = r,
+                        center = c
+                    )
+
+                    val panelColor = Color(0xFF1A232B)
+                    val seamColor = Color(0xFF334155)
+
+                    // Center pentagon
+                    val centerPent = buildPolygonPath(c, r * 0.31f, 5, -90f)
+                    drawPath(centerPent, color = panelColor)
+                    drawPath(centerPent, color = seamColor, style = Stroke(width = 1.6f, join = StrokeJoin.Round))
+
+                    // Outer partial pentagon panels + seams
+                    for (i in 0 until 5) {
+                        val rad = ((-90f + i * 72f) * PI / 180.0).toFloat()
+                        val vertex = Offset(c.x + r * 0.31f * cos(rad), c.y + r * 0.31f * sin(rad))
+                        val outerCenter = Offset(c.x + r * 0.88f * cos(rad), c.y + r * 0.88f * sin(rad))
+                        val outerTip = Offset(c.x + r * 1.08f * cos(rad), c.y + r * 1.08f * sin(rad))
+
+                        drawLine(
+                            color = seamColor,
+                            start = vertex,
+                            end = outerTip,
+                            strokeWidth = 1.5f,
+                            cap = StrokeCap.Round
+                        )
+
+                        val sidePanel = buildPolygonPath(outerCenter, r * 0.33f, 5, -90f + i * 72f + 36f)
+                        drawPath(sidePanel, color = panelColor.copy(alpha = 0.88f))
+                        drawPath(sidePanel, color = seamColor, style = Stroke(width = 1.4f))
+                    }
+
+                    // Specular highlight
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = listOf(Color(0x99FFFFFF), Color.Transparent),
+                            center = Offset(c.x - r * 0.36f, c.y - r * 0.38f),
+                            radius = r * 0.55f
+                        ),
+                        radius = r * 0.55f,
+                        center = Offset(c.x - r * 0.36f, c.y - r * 0.38f)
+                    )
+
+                    // Strike contact target marker
+                    val shift = when (flight) {
+                        BallFlightChoice.CURL_IN -> Offset(r * 0.36f, -r * 0.08f)
+                        BallFlightChoice.KNUCKLE -> Offset(0f, 0f)
+                        BallFlightChoice.DRIVEN -> Offset(0f, r * 0.28f)
+                        BallFlightChoice.LOFTED -> Offset(0f, -r * 0.32f)
+                    }
+                    val target = c + shift
+                    drawCircle(color = Color(0xFFFF3D00).copy(alpha = 0.35f), radius = r * 0.26f, center = target)
+                    drawCircle(color = Color(0xFFFF3D00), radius = r * 0.14f, center = target, style = Fill)
+                    drawCircle(color = Color.White, radius = r * 0.14f, center = target, style = Stroke(width = 1.5f))
                 }
-                drawCircle(color = Color(0xFFFF3D00), radius = r * 0.22f, center = c + shift)
+
+                // Crisp rim outline
+                drawCircle(
+                    color = Color(0xFF475569),
+                    radius = r,
+                    center = c,
+                    style = Stroke(width = 2.dp.toPx())
+                )
             }
-            Text(
-                text = flight.cue,
-                color = TextMuted,
-                fontSize = 12.sp,
-                lineHeight = 17.sp,
-                modifier = Modifier.weight(1f)
-            )
+
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Text(
+                    text = "STRIKE ZONE • ${flight.label}",
+                    color = PitchGreen,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    letterSpacing = 0.8.sp,
+                    maxLines = 1,
+                    softWrap = false
+                )
+                Text(
+                    text = flight.cue,
+                    color = TextMuted,
+                    fontSize = 12.sp,
+                    lineHeight = 17.sp
+                )
+            }
         }
     }
 }
@@ -932,21 +1026,42 @@ private fun RotatePromptScreen(
 @Composable
 private fun CaptureScreen(
     selection: SessionSelection,
-    isRecording: Boolean,
-    onToggleRecord: (VideoCapture<Recorder>?, File?) -> Unit,
+    activeRecording: Recording?,
+    onRecordingChanged: (Recording?) -> Unit,
+    onRecordingFinished: (String?) -> Unit,
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
 
     var videoCapture by remember { mutableStateOf<VideoCapture<Recorder>?>(null) }
-    var targetFile by remember { mutableStateOf<File?>(null) }
-    var cameraProviderRef by remember { mutableStateOf<ProcessCameraProvider?>(null) }
+    var currentOutputFile by remember { mutableStateOf<File?>(null) }
+    var cameraProvider by remember { mutableStateOf<ProcessCameraProvider?>(null) }
+    var cameraReady by remember { mutableStateOf(false) }
+    var recordingSeconds by remember { mutableIntStateOf(0) }
+
+    val isRecording = activeRecording != null
+
+    LaunchedEffect(isRecording) {
+        if (isRecording) {
+            recordingSeconds = 0
+            while (true) {
+                delay(1000)
+                recordingSeconds += 1
+            }
+        } else {
+            recordingSeconds = 0
+        }
+    }
 
     DisposableEffect(Unit) {
         onDispose {
             try {
-                cameraProviderRef?.unbindAll()
+                activeRecording?.stop()
+            } catch (_: Throwable) {
+            }
+            try {
+                cameraProvider?.unbindAll()
             } catch (_: Throwable) {
             }
         }
@@ -955,18 +1070,27 @@ private fun CaptureScreen(
     Box(modifier = Modifier.fillMaxSize()) {
         AndroidView(
             factory = { ctx ->
-                val previewView = androidx.camera.view.PreviewView(ctx)
+                val previewView = androidx.camera.view.PreviewView(ctx).apply {
+                    implementationMode = androidx.camera.view.PreviewView.ImplementationMode.COMPATIBLE
+                }
                 val future = ProcessCameraProvider.getInstance(ctx)
                 future.addListener({
                     try {
                         val provider = future.get()
-                        cameraProviderRef = provider
+                        cameraProvider = provider
+
                         val preview = Preview.Builder().build().also {
                             it.setSurfaceProvider(previewView.surfaceProvider)
                         }
+
                         val recorder = Recorder.Builder()
-                            .setQualitySelector(QualitySelector.from(Quality.FHD))
+                            .setQualitySelector(
+                                QualitySelector.fromFallbackStrategy(
+                                    QualitySelector.fallbackStrategyOrLowerThan(Quality.FHD)
+                                )
+                            )
                             .build()
+
                         val cap = VideoCapture.withOutput(recorder)
                         videoCapture = cap
 
@@ -977,7 +1101,10 @@ private fun CaptureScreen(
                             preview,
                             cap
                         )
-                    } catch (_: Throwable) {
+                        cameraReady = true
+                    } catch (e: Throwable) {
+                        cameraReady = false
+                        Toast.makeText(ctx, "Camera init error: ${e.message}", Toast.LENGTH_LONG).show()
                     }
                 }, ContextCompat.getMainExecutor(ctx))
                 previewView
@@ -985,28 +1112,53 @@ private fun CaptureScreen(
             modifier = Modifier.fillMaxSize()
         )
 
+        // Top HUD bar
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .statusBarsPadding()
                 .padding(horizontal = 16.dp, vertical = 10.dp)
-                .background(Color(0xC0060B0E), RoundedCornerShape(12.dp))
+                .background(Color(0xC8060B0E), RoundedCornerShape(12.dp))
                 .border(1.dp, BorderIdle, RoundedCornerShape(12.dp))
                 .padding(horizontal = 14.dp, vertical = 8.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(
-                text = "${selection.foot.badge} • ${selection.skill.label} • ${selection.flight.label}",
-                color = TextWhite,
-                fontSize = 13.sp,
-                fontWeight = FontWeight.Bold,
-                maxLines = 1,
-                softWrap = false,
-                overflow = TextOverflow.Ellipsis,
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.weight(1f)
-            )
+            ) {
+                if (isRecording) {
+                    Box(
+                        modifier = Modifier
+                            .size(10.dp)
+                            .background(Color(0xFFFF1744), CircleShape)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "REC ${recordingSeconds}s • ${selection.skill.label}",
+                        color = TextWhite,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                } else {
+                    Text(
+                        text = "${selection.foot.badge} • ${selection.skill.label} • ${selection.flight.label}",
+                        color = TextWhite,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+
             Spacer(modifier = Modifier.width(10.dp))
+
             OutlinedButton(
                 onClick = onBack,
                 shape = RoundedCornerShape(8.dp),
@@ -1017,20 +1169,61 @@ private fun CaptureScreen(
             }
         }
 
+        // Start / Stop Recording button
         Button(
             onClick = {
-                if (!isRecording) {
-                    targetFile = File(context.cacheDir, "football_rep_${System.currentTimeMillis()}.mp4")
+                if (isRecording) {
+                    try {
+                        activeRecording?.stop()
+                    } catch (e: Throwable) {
+                        Toast.makeText(context, "Stop error: ${e.message}", Toast.LENGTH_SHORT).show()
+                        onRecordingFinished(currentOutputFile?.absolutePath)
+                    }
+                } else {
+                    val cap = videoCapture
+                    if (cap == null || !cameraReady) {
+                        Toast.makeText(context, "Camera still initializing...", Toast.LENGTH_SHORT).show()
+                        return@Button
+                    }
+                    try {
+                        val outFile = File(
+                            context.cacheDir,
+                            "football_rep_${System.currentTimeMillis()}.mp4"
+                        )
+                        currentOutputFile = outFile
+                        val options = FileOutputOptions.Builder(outFile).build()
+                        val pending = cap.output.prepareRecording(context, options)
+                        val started = pending.start(ContextCompat.getMainExecutor(context)) { event ->
+                            when (event) {
+                                is VideoRecordEvent.Start -> {
+                                    Toast.makeText(context, "Recording started", Toast.LENGTH_SHORT).show()
+                                }
+                                is VideoRecordEvent.Finalize -> {
+                                    onRecordingChanged(null)
+                                    if (event.hasError()) {
+                                        Toast.makeText(
+                                            context,
+                                            "Recording issue: ${event.error}",
+                                            Toast.LENGTH_SHORT
+                                        ).show()
+                                    }
+                                    onRecordingFinished(outFile.absolutePath)
+                                }
+                            }
+                        }
+                        onRecordingChanged(started)
+                    } catch (e: Throwable) {
+                        Toast.makeText(context, "Could not start recording: ${e.message}", Toast.LENGTH_LONG).show()
+                    }
                 }
-                onToggleRecord(videoCapture, targetFile)
             },
             modifier = Modifier
                 .align(Alignment.BottomEnd)
                 .navigationBarsPadding()
                 .padding(20.dp)
-                .height(48.dp),
+                .height(50.dp),
             shape = RoundedCornerShape(12.dp),
-            contentPadding = PaddingValues(horizontal = 18.dp, vertical = 0.dp),
+            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 0.dp),
             colors = ButtonDefaults.buttonColors(
                 containerColor = if (isRecording) Color(0xFFFF1744) else PitchGreen,
                 contentColor = if (isRecording) Color.White else Color(0xFF041208)
@@ -1039,6 +1232,7 @@ private fun CaptureScreen(
             Text(
                 text = if (isRecording) "Stop Record" else "Start Record",
                 fontWeight = FontWeight.Bold,
+                fontSize = 14.sp,
                 maxLines = 1,
                 softWrap = false
             )
