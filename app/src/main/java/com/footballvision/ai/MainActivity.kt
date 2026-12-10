@@ -27,11 +27,10 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -44,19 +43,18 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -66,58 +64,67 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import kotlinx.coroutines.delay
 import java.io.File
 
-private val BgCanvas = Color(0xFF070B10)
-private val CardSurface = Color(0xFF101722)
-private val CardElevated = Color(0xFF162030)
-private val BorderSubtle = Color(0xFF233044)
-private val NeonPitch = Color(0xFF00E676)
-private val NeonPitchDark = Color(0xFF00B248)
-private val StrikeHot = Color(0xFFFF3D00)
-private val TextPrimary = Color(0xFFF8FAFC)
-private val TextSecondary = Color(0xFF94A3B8)
+private val BgDark = Color(0xFF060B0E)
+private val CardDark = Color(0xFF0E161C)
+private val CardSelected = Color(0xFF13261C)
+private val BorderIdle = Color(0xFF22333D)
+private val PitchGreen = Color(0xFF18E068)
+private val CyanOnline = Color(0xFF18D8FF)
+private val TextWhite = Color(0xFFF8FAFC)
+private val TextMuted = Color(0xFF9FB0BA)
 
-private enum class AppScreen {
-    PORTRAIT_SETUP,
+private enum class FlowStep {
+    SPLASH_LOADING,
+    FOOT_AND_AI,
+    SKILL_SELECT,
+    FLIGHT_SELECT,
     LANDSCAPE_CAPTURE,
-    POST_REP_FEEDBACK
+    POST_REP
 }
 
-private enum class FootOption(val label: String, val shortTag: String) {
-    RIGHT("Right Foot", "R-FOOT"),
-    LEFT("Left Foot", "L-FOOT")
+private enum class FootChoice(val title: String, val badge: String) {
+    LEFT("LEFT\nFOOT", "Left-Footed"),
+    RIGHT("RIGHT\nFOOT", "Right-Footed")
 }
 
-private enum class SkillOption(val label: String, val cue: String) {
-    FINISHING("Finishing", "Lock the ankle, strike cleanly through the ball, and keep your head still on follow-through."),
-    PASSING("Passing", "Plant your non-kicking foot beside the ball pointing toward the target with a firm inside/instep."),
-    DRIBBLING("Dribbling", "Keep the ball close with soft, controlled touches and stay light on your toes."),
-    FIRST_TOUCH("First Touch", "Cushion the ball on impact by relaxing the receiving foot slightly back into your lane.")
+private enum class AiModeChoice(val label: String, val subtitle: String) {
+    ONLINE("ONLINE AI", "Cloud coaching & breakdown"),
+    OFFLINE("OFFLINE AI", "On-device camera & drills")
 }
 
-private enum class FlightOption(val label: String, val tag: String) {
-    CURL_IN("Curl In", "SIDE SPIN"),
-    KNUCKLE("Knuckle", "LOW SPIN"),
-    DRIVEN("Driven", "FLAT / PACE"),
-    LOFTED("Lofted", "ELEVATED")
+private enum class FootballSkill(val label: String, val tip: String) {
+    FINISHING("FINISHING", "Plant beside the ball, lock your ankle, and strike cleanly through the target zone."),
+    PASSING("PASSING", "Point your plant foot toward the receiver and drive through the center of the ball."),
+    DRIBBLING("DRIBBLING", "Keep soft, close touches with light footwork so the ball stays under control."),
+    FIRST_TOUCH("FIRST TOUCH", "Cushion the ball on impact and guide it into open space for your next action.")
 }
 
-private data class SimpleDrillConfig(
-    val foot: FootOption = FootOption.RIGHT,
-    val skill: SkillOption = SkillOption.FINISHING,
-    val flight: FlightOption = FlightOption.CURL_IN
+private enum class BallFlightChoice(val label: String, val cue: String) {
+    CURL_IN("CURL IN", "Strike slightly off-center with side spin so the ball bends inward."),
+    KNUCKLE("KNUCKLE", "Hit cleanly through the center with minimal spin for unpredictable movement."),
+    DRIVEN("DRIVEN", "Keep the strike low and firm with a locked ankle for a fast, flat trajectory."),
+    LOFTED("LOFTED", "Get slightly underneath the ball and lift it cleanly over defenders.")
+}
+
+private data class SessionSelection(
+    val foot: FootChoice = FootChoice.RIGHT,
+    val aiMode: AiModeChoice = AiModeChoice.OFFLINE,
+    val skill: FootballSkill = FootballSkill.FINISHING,
+    val flight: BallFlightChoice = BallFlightChoice.CURL_IN
 )
 
 class MainActivity : ComponentActivity() {
@@ -136,9 +143,9 @@ class MainActivity : ComponentActivity() {
 
         val previousHandler = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
-            val detail = "${throwable::class.java.simpleName}: ${throwable.message ?: "crash"}"
+            val msg = "${throwable::class.java.simpleName}: ${throwable.message ?: "error"}"
             Handler(Looper.getMainLooper()).post {
-                Toast.makeText(applicationContext, detail, Toast.LENGTH_LONG).show()
+                Toast.makeText(applicationContext, msg, Toast.LENGTH_LONG).show()
             }
             previousHandler?.uncaughtException(thread, throwable)
         }
@@ -149,14 +156,14 @@ class MainActivity : ComponentActivity() {
         }
 
         setContent {
-            FootballVisionApp(
-                onEnterPortraitSetup = {
+            FootballVisionFlowApp(
+                onLockPortrait = {
                     try {
                         setPortraitLocked()
                     } catch (_: Throwable) {
                     }
                 },
-                onEnterLandscapeCapture = {
+                onUnlockLandscape = {
                     try {
                         setLandscapeUnlocked()
                     } catch (_: Throwable) {
@@ -168,73 +175,113 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-fun FootballVisionApp(
-    onEnterPortraitSetup: () -> Unit,
-    onEnterLandscapeCapture: () -> Unit
+fun FootballVisionFlowApp(
+    onLockPortrait: () -> Unit,
+    onUnlockLandscape: () -> Unit
 ) {
     val context = LocalContext.current
     val configuration = LocalConfiguration.current
-    val isLandscapeNow = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+    val isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
 
-    var screen by remember { mutableStateOf(AppScreen.PORTRAIT_SETUP) }
-    var config by remember { mutableStateOf(SimpleDrillConfig()) }
+    var step by remember { mutableStateOf(FlowStep.SPLASH_LOADING) }
+    var selection by remember { mutableStateOf(SessionSelection()) }
     var activeRecording by remember { mutableStateOf<Recording?>(null) }
-    var importedVideoUri by remember { mutableStateOf<Uri?>(null) }
-    var recordedFilePath by remember { mutableStateOf<String?>(null) }
+    var recordedPath by remember { mutableStateOf<String?>(null) }
+    var importedUri by remember { mutableStateOf<Uri?>(null) }
 
-    val permissionLauncher = rememberLauncherForActivityResult(
+    val cameraPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
         if (granted) {
-            onEnterLandscapeCapture()
-            screen = AppScreen.LANDSCAPE_CAPTURE
+            onUnlockLandscape()
+            step = FlowStep.LANDSCAPE_CAPTURE
         } else {
-            Toast.makeText(context, "Camera permission is required to record clips", Toast.LENGTH_SHORT).show()
+            Toast.makeText(context, "Camera permission is needed to record", Toast.LENGTH_SHORT).show()
         }
     }
 
-    val importVideoLauncher = rememberLauncherForActivityResult(
+    val videoPickerLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.GetContent()
     ) { uri: Uri? ->
         if (uri != null) {
-            importedVideoUri = uri
-            recordedFilePath = null
-            screen = AppScreen.POST_REP_FEEDBACK
+            importedUri = uri
+            recordedPath = null
+            onLockPortrait()
+            step = FlowStep.POST_REP
         }
     }
 
     Surface(
         modifier = Modifier.fillMaxSize(),
-        color = BgCanvas
+        color = BgDark
     ) {
-        when (screen) {
-            AppScreen.PORTRAIT_SETUP -> {
-                PortraitSetupScreen(
-                    config = config,
-                    onConfigChange = { config = it },
-                    onStartLandscapeRecord = {
-                        permissionLauncher.launch(Manifest.permission.CAMERA)
-                    },
-                    onImportVideo = {
-                        importVideoLauncher.launch("video/*")
+        when (step) {
+            FlowStep.SPLASH_LOADING -> {
+                SplashLoadingScreen(
+                    onStart = {
+                        onLockPortrait()
+                        step = FlowStep.FOOT_AND_AI
                     }
                 )
             }
 
-            AppScreen.LANDSCAPE_CAPTURE -> {
-                if (!isLandscapeNow) {
-                    RotateToLandscapePrompt(
-                        config = config,
-                        onBackToSetup = {
-                            onEnterPortraitSetup()
-                            screen = AppScreen.PORTRAIT_SETUP
+            FlowStep.FOOT_AND_AI -> {
+                FootAndAiScreen(
+                    selection = selection,
+                    onSelectFoot = { foot ->
+                        selection = selection.copy(foot = foot)
+                        step = FlowStep.SKILL_SELECT
+                    },
+                    onSelectAi = { mode ->
+                        selection = selection.copy(aiMode = mode)
+                    },
+                    onBackToSplash = {
+                        step = FlowStep.SPLASH_LOADING
+                    }
+                )
+            }
+
+            FlowStep.SKILL_SELECT -> {
+                SkillSelectScreen(
+                    selection = selection,
+                    onBack = { step = FlowStep.FOOT_AND_AI },
+                    onMainMenu = { step = FlowStep.FOOT_AND_AI },
+                    onSelectSkill = { skill ->
+                        selection = selection.copy(skill = skill)
+                        step = FlowStep.FLIGHT_SELECT
+                    }
+                )
+            }
+
+            FlowStep.FLIGHT_SELECT -> {
+                FlightSelectScreen(
+                    selection = selection,
+                    onBack = { step = FlowStep.SKILL_SELECT },
+                    onMainMenu = { step = FlowStep.FOOT_AND_AI },
+                    onSelectFlightAndRecord = { flight ->
+                        selection = selection.copy(flight = flight)
+                        cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+                    },
+                    onImportClip = {
+                        videoPickerLauncher.launch("video/*")
+                    }
+                )
+            }
+
+            FlowStep.LANDSCAPE_CAPTURE -> {
+                if (!isLandscape) {
+                    RotatePromptScreen(
+                        selection = selection,
+                        onCancel = {
+                            onLockPortrait()
+                            step = FlowStep.FLIGHT_SELECT
                         }
                     )
                 } else {
-                    LandscapeCaptureScreen(
-                        config = config,
+                    CaptureScreen(
+                        selection = selection,
                         isRecording = activeRecording != null,
-                        onToggleRecord = { videoCapture, currentFile ->
+                        onToggleRecord = { videoCapture, targetFile ->
                             val current = activeRecording
                             if (current != null) {
                                 try {
@@ -242,19 +289,19 @@ fun FootballVisionApp(
                                 } catch (_: Throwable) {
                                 }
                                 activeRecording = null
-                                recordedFilePath = currentFile?.absolutePath
-                                importedVideoUri = null
-                                onEnterPortraitSetup()
-                                screen = AppScreen.POST_REP_FEEDBACK
+                                recordedPath = targetFile?.absolutePath
+                                importedUri = null
+                                onLockPortrait()
+                                step = FlowStep.POST_REP
                             } else if (videoCapture != null) {
                                 try {
-                                    val outFile = File(
+                                    val file = File(
                                         context.cacheDir,
-                                        "rep_${System.currentTimeMillis()}.mp4"
+                                        "football_rep_${System.currentTimeMillis()}.mp4"
                                     )
-                                    val outputOptions = FileOutputOptions.Builder(outFile).build()
+                                    val options = FileOutputOptions.Builder(file).build()
                                     val recording = videoCapture.output
-                                        .prepareRecording(context, outputOptions)
+                                        .prepareRecording(context, options)
                                         .start(ContextCompat.getMainExecutor(context)) { event ->
                                             if (event is VideoRecordEvent.Finalize) {
                                                 activeRecording = null
@@ -265,30 +312,30 @@ fun FootballVisionApp(
                                 }
                             }
                         },
-                        onBackToSetup = {
+                        onBack = {
                             try {
                                 activeRecording?.stop()
                             } catch (_: Throwable) {
                             }
                             activeRecording = null
-                            onEnterPortraitSetup()
-                            screen = AppScreen.PORTRAIT_SETUP
+                            onLockPortrait()
+                            step = FlowStep.FLIGHT_SELECT
                         }
                     )
                 }
             }
 
-            AppScreen.POST_REP_FEEDBACK -> {
-                PostRepFeedbackScreen(
-                    config = config,
-                    importedUri = importedVideoUri,
-                    recordedPath = recordedFilePath,
+            FlowStep.POST_REP -> {
+                PostRepScreen(
+                    selection = selection,
+                    recordedPath = recordedPath,
+                    importedUri = importedUri,
                     onRecordAgain = {
-                        permissionLauncher.launch(Manifest.permission.CAMERA)
+                        cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
                     },
-                    onChangeDrill = {
-                        onEnterPortraitSetup()
-                        screen = AppScreen.PORTRAIT_SETUP
+                    onMainMenu = {
+                        onLockPortrait()
+                        step = FlowStep.FOOT_AND_AI
                     }
                 )
             }
@@ -296,17 +343,257 @@ fun FootballVisionApp(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun PortraitSetupScreen(
-    config: SimpleDrillConfig,
-    onConfigChange: (SimpleDrillConfig) -> Unit,
-    onStartLandscapeRecord: () -> Unit,
-    onImportVideo: () -> Unit
+private fun SplashLoadingScreen(onStart: () -> Unit) {
+    var ready by remember { mutableStateOf(false) }
+
+    LaunchedEffect(Unit) {
+        delay(900)
+        ready = true
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(
+                Brush.verticalGradient(
+                    colors = listOf(
+                        Color(0xFF050A0D),
+                        Color(0xFF0A1B16),
+                        Color(0xFF060B0E)
+                    )
+                )
+            )
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .padding(24.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Text(
+                text = "FootballVision AI",
+                color = PitchGreen,
+                fontSize = 34.sp,
+                fontWeight = FontWeight.ExtraBold,
+                textAlign = TextAlign.Center,
+                maxLines = 1,
+                softWrap = false
+            )
+            Text(
+                text = "Finishing • Passing • Dribbling",
+                color = TextWhite,
+                fontSize = 16.sp,
+                fontWeight = FontWeight.SemiBold,
+                textAlign = TextAlign.Center
+            )
+            Text(
+                text = "Strike & Ball Flight Telemetry",
+                color = TextMuted,
+                fontSize = 15.sp,
+                textAlign = TextAlign.Center
+            )
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            if (!ready) {
+                CircularProgressIndicator(
+                    color = PitchGreen,
+                    strokeWidth = 3.5.dp,
+                    modifier = Modifier.size(38.dp)
+                )
+            } else {
+                Spacer(modifier = Modifier.height(38.dp))
+            }
+
+            Spacer(modifier = Modifier.height(6.dp))
+
+            OutlinedButton(
+                onClick = onStart,
+                shape = RoundedCornerShape(50),
+                border = BorderStroke(1.5.dp, PitchGreen),
+                contentPadding = PaddingValues(horizontal = 34.dp, vertical = 12.dp),
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = TextWhite)
+            ) {
+                Text(
+                    text = "START  →",
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 1.sp,
+                    maxLines = 1,
+                    softWrap = false
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun FootAndAiScreen(
+    selection: SessionSelection,
+    onSelectFoot: (FootChoice) -> Unit,
+    onSelectAi: (AiModeChoice) -> Unit,
+    onBackToSplash: () -> Unit
 ) {
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .background(
+                Brush.verticalGradient(
+                    colors = listOf(Color(0xFF060C10), Color(0xFF0A1916), Color(0xFF060B0E))
+                )
+            )
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .padding(horizontal = 20.dp, vertical = 14.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.Start
+        ) {
+            OutlinedButton(
+                onClick = onBackToSplash,
+                shape = RoundedCornerShape(50),
+                border = BorderStroke(1.dp, BorderIdle),
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
+                modifier = Modifier.height(36.dp)
+            ) {
+                Text(
+                    text = "← Intro",
+                    color = TextWhite,
+                    fontSize = 12.sp,
+                    maxLines = 1,
+                    softWrap = false
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(8.dp))
+
+        Text(
+            text = "FootballVision AI",
+            color = PitchGreen,
+            fontSize = 30.sp,
+            fontWeight = FontWeight.ExtraBold,
+            maxLines = 1,
+            softWrap = false
+        )
+        Spacer(modifier = Modifier.height(6.dp))
+        Text(
+            text = "Select Your Kicking\nFoot",
+            color = TextWhite,
+            fontSize = 22.sp,
+            fontWeight = FontWeight.Bold,
+            textAlign = TextAlign.Center,
+            lineHeight = 28.sp
+        )
+
+        Spacer(modifier = Modifier.height(22.dp))
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f),
+            horizontalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            FootChoice.entries.forEach { foot ->
+                val isSelected = selection.foot == foot
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxSize()
+                        .background(
+                            color = if (isSelected) CardSelected else CardDark.copy(alpha = 0.92f),
+                            shape = RoundedCornerShape(22.dp)
+                        )
+                        .border(
+                            width = if (isSelected) 2.dp else 1.dp,
+                            color = if (isSelected) PitchGreen else BorderIdle,
+                            shape = RoundedCornerShape(22.dp)
+                        )
+                        .clickable { onSelectFoot(foot) }
+                        .padding(14.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = foot.title,
+                        color = TextWhite,
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.Bold,
+                        textAlign = TextAlign.Center,
+                        lineHeight = 26.sp
+                    )
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(18.dp))
+
+        Text(
+            text = "AI Analysis Mode",
+            color = TextWhite,
+            fontSize = 15.sp,
+            fontWeight = FontWeight.Medium
+        )
+        Spacer(modifier = Modifier.height(10.dp))
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            AiModeChoice.entries.forEach { mode ->
+                val active = selection.aiMode == mode
+                val activeColor = if (mode == AiModeChoice.ONLINE) CyanOnline else PitchGreen
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                        .background(
+                            color = if (active) activeColor else CardDark,
+                            shape = RoundedCornerShape(14.dp)
+                        )
+                        .border(
+                            width = 1.dp,
+                            color = if (active) activeColor else BorderIdle,
+                            shape = RoundedCornerShape(14.dp)
+                        )
+                        .clickable { onSelectAi(mode) }
+                        .padding(horizontal = 8.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = mode.label,
+                        color = if (active) Color(0xFF041014) else TextMuted,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SkillSelectScreen(
+    selection: SessionSelection,
+    onBack: () -> Unit,
+    onMainMenu: () -> Unit,
+    onSelectSkill: (FootballSkill) -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(
+                Brush.verticalGradient(
+                    colors = listOf(Color(0xFF060C10), Color(0xFF0A1916), Color(0xFF060B0E))
+                )
+            )
             .statusBarsPadding()
             .navigationBarsPadding()
     ) {
@@ -314,203 +601,174 @@ private fun PortraitSetupScreen(
             modifier = Modifier
                 .weight(1f)
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 12.dp),
+                .padding(horizontal = 20.dp, vertical = 14.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // Top Brand Header
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(
-                            modifier = Modifier
-                                .size(8.dp)
-                                .background(NeonPitch, CircleShape)
+            TopNavRow(backLabel = "← Foot", onBack = onBack, onMainMenu = onMainMenu)
+
+            Text(
+                text = "FootballVision AI",
+                color = PitchGreen,
+                fontSize = 28.sp,
+                fontWeight = FontWeight.ExtraBold,
+                maxLines = 1,
+                softWrap = false
+            )
+            Text(
+                text = "${selection.foot.badge} • ${selection.aiMode.label}",
+                color = TextWhite,
+                fontSize = 16.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = "Select Skill",
+                color = TextWhite,
+                fontSize = 20.sp,
+                fontWeight = FontWeight.Bold
+            )
+
+            Spacer(modifier = Modifier.height(4.dp))
+
+            FootballSkill.entries.forEach { skill ->
+                val selected = selection.skill == skill
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(64.dp)
+                        .background(
+                            color = if (selected) CardSelected else CardDark.copy(alpha = 0.92f),
+                            shape = RoundedCornerShape(18.dp)
                         )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = "FOOTBALL VISION AI",
-                            color = NeonPitch,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            letterSpacing = 1.4.sp,
-                            maxLines = 1,
-                            softWrap = false
+                        .border(
+                            width = if (selected) 2.dp else 1.dp,
+                            color = if (selected) PitchGreen else BorderIdle,
+                            shape = RoundedCornerShape(18.dp)
                         )
-                    }
-                    Spacer(modifier = Modifier.height(2.dp))
+                        .clickable { onSelectSkill(skill) }
+                        .padding(horizontal = 18.dp),
+                    contentAlignment = Alignment.Center
+                ) {
                     Text(
-                        text = "Drill & Strike Setup",
-                        style = MaterialTheme.typography.headlineSmall,
-                        color = TextPrimary,
+                        text = skill.label,
+                        color = TextWhite,
+                        fontSize = 17.sp,
                         fontWeight = FontWeight.Bold,
                         maxLines = 1,
+                        softWrap = false,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
+            }
+        }
+    }
+}
 
-                Surface(
-                    color = CardElevated,
-                    shape = RoundedCornerShape(8.dp),
-                    border = BorderStroke(1.dp, BorderSubtle)
+@Composable
+private fun FlightSelectScreen(
+    selection: SessionSelection,
+    onBack: () -> Unit,
+    onMainMenu: () -> Unit,
+    onSelectFlightAndRecord: (BallFlightChoice) -> Unit,
+    onImportClip: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(
+                Brush.verticalGradient(
+                    colors = listOf(Color(0xFF060C10), Color(0xFF0A1916), Color(0xFF060B0E))
+                )
+            )
+            .statusBarsPadding()
+            .navigationBarsPadding()
+    ) {
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp, vertical = 14.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            TopNavRow(backLabel = "← Skill", onBack = onBack, onMainMenu = onMainMenu)
+
+            Text(
+                text = "${selection.skill.label} • ${selection.foot.badge}",
+                color = PitchGreen,
+                fontSize = 20.sp,
+                fontWeight = FontWeight.ExtraBold,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = "${selection.aiMode.label} • Select Ball Flight",
+                color = TextWhite,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis
+            )
+
+            BallFlightChoice.entries.forEach { flight ->
+                val selected = selection.flight == flight
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(58.dp)
+                        .background(
+                            color = if (selected) CardSelected else CardDark.copy(alpha = 0.92f),
+                            shape = RoundedCornerShape(18.dp)
+                        )
+                        .border(
+                            width = if (selected) 2.dp else 1.dp,
+                            color = if (selected) PitchGreen else BorderIdle,
+                            shape = RoundedCornerShape(18.dp)
+                        )
+                        .clickable { onSelectFlightAndRecord(flight) }
+                        .padding(horizontal = 18.dp),
+                    contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        text = "PIXEL 9 • 1080P",
-                        color = TextSecondary,
-                        fontSize = 10.sp,
+                        text = flight.label,
+                        color = TextWhite,
+                        fontSize = 16.sp,
                         fontWeight = FontWeight.Bold,
-                        letterSpacing = 0.8.sp,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
                         maxLines = 1,
                         softWrap = false
                     )
                 }
             }
 
-            // Step 1: Foot Selector Card
-            SectionCard(step = "01", title = "Kicking Foot") {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    FootOption.entries.forEach { foot ->
-                        val selected = config.foot == foot
-                        FilterChip(
-                            selected = selected,
-                            onClick = { onConfigChange(config.copy(foot = foot)) },
-                            modifier = Modifier.weight(1f),
-                            shape = RoundedCornerShape(10.dp),
-                            colors = FilterChipDefaults.filterChipColors(
-                                containerColor = CardElevated,
-                                labelColor = TextPrimary,
-                                selectedContainerColor = NeonPitch,
-                                selectedLabelColor = Color(0xFF041008)
-                            ),
-                            border = FilterChipDefaults.filterChipBorder(
-                                enabled = true,
-                                selected = selected,
-                                borderColor = BorderSubtle,
-                                selectedBorderColor = NeonPitch
-                            ),
-                            label = {
-                                Text(
-                                    text = foot.label,
-                                    fontWeight = FontWeight.SemiBold,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        )
-                    }
-                }
-            }
-
-            // Step 2: Skill Focus Card
-            SectionCard(step = "02", title = "Skill Focus") {
-                FlowRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    SkillOption.entries.forEach { skill ->
-                        val selected = config.skill == skill
-                        FilterChip(
-                            selected = selected,
-                            onClick = { onConfigChange(config.copy(skill = skill)) },
-                            shape = RoundedCornerShape(10.dp),
-                            colors = FilterChipDefaults.filterChipColors(
-                                containerColor = CardElevated,
-                                labelColor = TextPrimary,
-                                selectedContainerColor = NeonPitch,
-                                selectedLabelColor = Color(0xFF041008)
-                            ),
-                            border = FilterChipDefaults.filterChipBorder(
-                                enabled = true,
-                                selected = selected,
-                                borderColor = BorderSubtle,
-                                selectedBorderColor = NeonPitch
-                            ),
-                            label = {
-                                Text(
-                                    text = skill.label,
-                                    fontWeight = FontWeight.SemiBold,
-                                    maxLines = 1,
-                                    softWrap = false
-                                )
-                            }
-                        )
-                    }
-                }
-            }
-
-            // Step 3: Flight Intent Card
-            SectionCard(step = "03", title = "Ball Flight Intent") {
-                FlowRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    FlightOption.entries.forEach { flight ->
-                        val selected = config.flight == flight
-                        FilterChip(
-                            selected = selected,
-                            onClick = { onConfigChange(config.copy(flight = flight)) },
-                            shape = RoundedCornerShape(10.dp),
-                            colors = FilterChipDefaults.filterChipColors(
-                                containerColor = CardElevated,
-                                labelColor = TextPrimary,
-                                selectedContainerColor = NeonPitch,
-                                selectedLabelColor = Color(0xFF041008)
-                            ),
-                            border = FilterChipDefaults.filterChipBorder(
-                                enabled = true,
-                                selected = selected,
-                                borderColor = BorderSubtle,
-                                selectedBorderColor = NeonPitch
-                            ),
-                            label = {
-                                Text(
-                                    text = flight.label,
-                                    fontWeight = FontWeight.SemiBold,
-                                    maxLines = 1,
-                                    softWrap = false
-                                )
-                            }
-                        )
-                    }
-                }
-            }
-
-            // Strike Blueprint Preview Card
-            StrikeBlueprintPreviewCard(config = config)
+            BallContactPreview(flight = selection.flight)
         }
 
-        // Pinned Bottom Action Bar (never clips or overlaps nav bar)
         Surface(
-            color = CardSurface,
-            border = BorderStroke(1.dp, BorderSubtle),
+            color = CardDark,
+            border = BorderStroke(1.dp, BorderIdle),
             modifier = Modifier.fillMaxWidth()
         ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                    .padding(horizontal = 20.dp, vertical = 12.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Button(
-                    onClick = onStartLandscapeRecord,
+                    onClick = { onSelectFlightAndRecord(selection.flight) },
                     modifier = Modifier
-                        .weight(1.25f)
-                        .height(50.dp),
+                        .weight(1.2f)
+                        .height(48.dp),
                     shape = RoundedCornerShape(12.dp),
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = NeonPitch,
-                        contentColor = Color(0xFF041008)
+                        containerColor = PitchGreen,
+                        contentColor = Color(0xFF041208)
                     )
                 ) {
                     Text(
@@ -518,28 +776,26 @@ private fun PortraitSetupScreen(
                         fontWeight = FontWeight.Bold,
                         fontSize = 14.sp,
                         maxLines = 1,
-                        softWrap = false,
-                        overflow = TextOverflow.Ellipsis
+                        softWrap = false
                     )
                 }
 
                 OutlinedButton(
-                    onClick = onImportVideo,
+                    onClick = onImportClip,
                     modifier = Modifier
                         .weight(1f)
-                        .height(50.dp),
+                        .height(48.dp),
                     shape = RoundedCornerShape(12.dp),
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
-                    border = BorderStroke(1.dp, BorderSubtle),
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = TextPrimary)
+                    border = BorderStroke(1.dp, BorderIdle)
                 ) {
                     Text(
-                        text = "Import Video",
+                        text = "Import Clip",
+                        color = TextWhite,
                         fontWeight = FontWeight.SemiBold,
                         fontSize = 14.sp,
                         maxLines = 1,
-                        softWrap = false,
-                        overflow = TextOverflow.Ellipsis
+                        softWrap = false
                     )
                 }
             }
@@ -548,158 +804,94 @@ private fun PortraitSetupScreen(
 }
 
 @Composable
-private fun SectionCard(
-    step: String,
-    title: String,
-    content: @Composable () -> Unit
+private fun TopNavRow(
+    backLabel: String,
+    onBack: () -> Unit,
+    onMainMenu: () -> Unit
 ) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(CardSurface, RoundedCornerShape(14.dp))
-            .border(1.dp, BorderSubtle, RoundedCornerShape(14.dp))
-            .padding(12.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                text = step,
-                color = NeonPitch,
-                fontSize = 11.sp,
-                fontWeight = FontWeight.ExtraBold,
-                letterSpacing = 1.sp,
-                maxLines = 1,
-                softWrap = false
-            )
-            Spacer(modifier = Modifier.width(8.dp))
-            Text(
-                text = title,
-                color = TextPrimary,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.Bold,
-                maxLines = 1,
-                softWrap = false,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
-        content()
-    }
-}
-
-@Composable
-private fun StrikeBlueprintPreviewCard(config: SimpleDrillConfig) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(CardSurface, RoundedCornerShape(14.dp))
-            .border(1.dp, BorderSubtle, RoundedCornerShape(14.dp))
-            .padding(14.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+        OutlinedButton(
+            onClick = onBack,
+            shape = RoundedCornerShape(50),
+            border = BorderStroke(1.dp, BorderIdle),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 0.dp),
+            modifier = Modifier.height(38.dp)
         ) {
             Text(
-                text = "STRIKE BLUEPRINT",
-                color = NeonPitch,
-                fontSize = 11.sp,
-                fontWeight = FontWeight.ExtraBold,
-                letterSpacing = 1.2.sp,
+                text = backLabel,
+                color = TextWhite,
+                fontSize = 13.sp,
                 maxLines = 1,
                 softWrap = false
             )
+        }
+
+        OutlinedButton(
+            onClick = onMainMenu,
+            shape = RoundedCornerShape(50),
+            border = BorderStroke(1.dp, BorderIdle),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 0.dp),
+            modifier = Modifier.height(38.dp)
+        ) {
             Text(
-                text = "${config.foot.shortTag} • ${config.flight.tag}",
-                color = TextSecondary,
-                fontSize = 11.sp,
+                text = "Main Menu",
+                color = PitchGreen,
+                fontSize = 13.sp,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
                 softWrap = false
             )
         }
-
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(126.dp)
-                .background(
-                    brush = Brush.verticalGradient(
-                        colors = listOf(Color(0xFF0B111A), Color(0xFF080C12))
-                    ),
-                    shape = RoundedCornerShape(12.dp)
-                )
-                .border(1.dp, Color(0xFF1B2638), RoundedCornerShape(12.dp)),
-            contentAlignment = Alignment.Center
-        ) {
-            Canvas(modifier = Modifier.size(96.dp)) {
-                val r = size.minDimension * 0.41f
-                val c = Offset(size.width / 2f, size.height / 2f)
-
-                // Outer radar ring
-                drawCircle(
-                    color = Color(0x3300E676),
-                    radius = r * 1.14f,
-                    center = c,
-                    style = Stroke(
-                        width = 2f,
-                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 6f), 0f)
-                    )
-                )
-
-                // Football body
-                drawCircle(color = Color(0xFFF8FAFC), radius = r, center = c)
-                drawCircle(color = Color(0xFF1E293B), radius = r, center = c, style = Stroke(3f))
-
-                // Crosshairs
-                drawLine(
-                    color = Color(0x260F172A),
-                    start = Offset(c.x - r, c.y),
-                    end = Offset(c.x + r, c.y),
-                    strokeWidth = 1.5f
-                )
-                drawLine(
-                    color = Color(0x260F172A),
-                    start = Offset(c.x, c.y - r),
-                    end = Offset(c.x, c.y + r),
-                    strokeWidth = 1.5f
-                )
-
-                // Strike contact point
-                val targetShift = when (config.flight) {
-                    FlightOption.CURL_IN -> Offset(r * 0.34f, -r * 0.08f)
-                    FlightOption.KNUCKLE -> Offset(0f, 0f)
-                    FlightOption.DRIVEN -> Offset(0f, r * 0.24f)
-                    FlightOption.LOFTED -> Offset(0f, -r * 0.32f)
-                }
-                val contact = c + targetShift
-                drawCircle(color = StrikeHot.copy(alpha = 0.28f), radius = r * 0.30f, center = contact)
-                drawCircle(color = StrikeHot, radius = r * 0.16f, center = contact)
-            }
-        }
-
-        Text(
-            text = "${config.foot.label} • ${config.skill.label} • ${config.flight.label}",
-            color = TextPrimary,
-            fontSize = 13.sp,
-            fontWeight = FontWeight.Bold,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
-        Text(
-            text = config.skill.cue,
-            color = TextSecondary,
-            fontSize = 12.sp,
-            lineHeight = 17.sp
-        )
     }
 }
 
 @Composable
-private fun RotateToLandscapePrompt(
-    config: SimpleDrillConfig,
-    onBackToSetup: () -> Unit
+private fun BallContactPreview(flight: BallFlightChoice) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(CardDark, RoundedCornerShape(16.dp))
+            .border(1.dp, BorderIdle, RoundedCornerShape(16.dp))
+            .padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Canvas(modifier = Modifier.size(56.dp)) {
+                val r = size.minDimension * 0.42f
+                val c = Offset(size.width / 2f, size.height / 2f)
+                drawCircle(color = Color(0xFFF8FAFC), radius = r, center = c)
+                drawCircle(color = Color(0xFF1E293B), radius = r, center = c, style = Stroke(2.5f))
+                val shift = when (flight) {
+                    BallFlightChoice.CURL_IN -> Offset(r * 0.35f, -r * 0.08f)
+                    BallFlightChoice.KNUCKLE -> Offset(0f, 0f)
+                    BallFlightChoice.DRIVEN -> Offset(0f, r * 0.25f)
+                    BallFlightChoice.LOFTED -> Offset(0f, -r * 0.32f)
+                }
+                drawCircle(color = Color(0xFFFF3D00), radius = r * 0.22f, center = c + shift)
+            }
+            Text(
+                text = flight.cue,
+                color = TextMuted,
+                fontSize = 12.sp,
+                lineHeight = 17.sp,
+                modifier = Modifier.weight(1f)
+            )
+        }
+    }
+}
+
+@Composable
+private fun RotatePromptScreen(
+    selection: SessionSelection,
+    onCancel: () -> Unit
 ) {
     Column(
         modifier = Modifier
@@ -711,53 +903,44 @@ private fun RotateToLandscapePrompt(
         verticalArrangement = Arrangement.Center
     ) {
         Text(
-            text = "ROTATE TO LANDSCAPE",
-            color = NeonPitch,
-            fontSize = 12.sp,
+            text = "TURN PHONE SIDEWAYS",
+            color = PitchGreen,
+            fontSize = 13.sp,
             fontWeight = FontWeight.ExtraBold,
-            letterSpacing = 1.4.sp
+            letterSpacing = 1.2.sp
         )
         Spacer(modifier = Modifier.height(8.dp))
         Text(
-            text = "Turn Your Phone Sideways",
+            text = "Landscape Capture",
             style = MaterialTheme.typography.headlineSmall,
-            color = TextPrimary,
+            color = TextWhite,
             fontWeight = FontWeight.Bold
         )
         Spacer(modifier = Modifier.height(8.dp))
         Text(
-            text = "Landscape framing gives full-body & ball-flight view for ${config.skill.label.lowercase()}.",
-            style = MaterialTheme.typography.bodyMedium,
-            color = TextSecondary
+            text = "Rotate your phone sideways for ${selection.skill.label.lowercase()} (${selection.flight.label.lowercase()}).",
+            color = TextMuted,
+            textAlign = TextAlign.Center
         )
-        Spacer(modifier = Modifier.height(22.dp))
-        OutlinedButton(
-            onClick = onBackToSetup,
-            shape = RoundedCornerShape(10.dp),
-            border = BorderStroke(1.dp, BorderSubtle)
-        ) {
-            Text(
-                text = "Back to Setup",
-                color = TextPrimary,
-                maxLines = 1,
-                softWrap = false
-            )
+        Spacer(modifier = Modifier.height(20.dp))
+        OutlinedButton(onClick = onCancel) {
+            Text(text = "Back", color = TextWhite, maxLines = 1, softWrap = false)
         }
     }
 }
 
 @Composable
-private fun LandscapeCaptureScreen(
-    config: SimpleDrillConfig,
+private fun CaptureScreen(
+    selection: SessionSelection,
     isRecording: Boolean,
     onToggleRecord: (VideoCapture<Recorder>?, File?) -> Unit,
-    onBackToSetup: () -> Unit
+    onBack: () -> Unit
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
 
     var videoCapture by remember { mutableStateOf<VideoCapture<Recorder>?>(null) }
-    var latestFile by remember { mutableStateOf<File?>(null) }
+    var targetFile by remember { mutableStateOf<File?>(null) }
     var cameraProviderRef by remember { mutableStateOf<ProcessCameraProvider?>(null) }
 
     DisposableEffect(Unit) {
@@ -773,26 +956,26 @@ private fun LandscapeCaptureScreen(
         AndroidView(
             factory = { ctx ->
                 val previewView = androidx.camera.view.PreviewView(ctx)
-                val cameraProviderFuture = ProcessCameraProvider.getInstance(ctx)
-                cameraProviderFuture.addListener({
+                val future = ProcessCameraProvider.getInstance(ctx)
+                future.addListener({
                     try {
-                        val cameraProvider = cameraProviderFuture.get()
-                        cameraProviderRef = cameraProvider
+                        val provider = future.get()
+                        cameraProviderRef = provider
                         val preview = Preview.Builder().build().also {
                             it.setSurfaceProvider(previewView.surfaceProvider)
                         }
                         val recorder = Recorder.Builder()
                             .setQualitySelector(QualitySelector.from(Quality.FHD))
                             .build()
-                        val vidCap = VideoCapture.withOutput(recorder)
-                        videoCapture = vidCap
+                        val cap = VideoCapture.withOutput(recorder)
+                        videoCapture = cap
 
-                        cameraProvider.unbindAll()
-                        cameraProvider.bindToLifecycle(
+                        provider.unbindAll()
+                        provider.bindToLifecycle(
                             lifecycleOwner,
                             CameraSelector.DEFAULT_BACK_CAMERA,
                             preview,
-                            vidCap
+                            cap
                         )
                     } catch (_: Throwable) {
                     }
@@ -807,15 +990,15 @@ private fun LandscapeCaptureScreen(
                 .fillMaxWidth()
                 .statusBarsPadding()
                 .padding(horizontal = 16.dp, vertical = 10.dp)
-                .background(Color(0xB8070B10), RoundedCornerShape(12.dp))
-                .border(1.dp, BorderSubtle, RoundedCornerShape(12.dp))
+                .background(Color(0xC0060B0E), RoundedCornerShape(12.dp))
+                .border(1.dp, BorderIdle, RoundedCornerShape(12.dp))
                 .padding(horizontal = 14.dp, vertical = 8.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                text = "${config.foot.label} • ${config.skill.label} • ${config.flight.label}",
-                color = TextPrimary,
+                text = "${selection.foot.badge} • ${selection.skill.label} • ${selection.flight.label}",
+                color = TextWhite,
                 fontSize = 13.sp,
                 fontWeight = FontWeight.Bold,
                 maxLines = 1,
@@ -825,45 +1008,37 @@ private fun LandscapeCaptureScreen(
             )
             Spacer(modifier = Modifier.width(10.dp))
             OutlinedButton(
-                onClick = onBackToSetup,
+                onClick = onBack,
                 shape = RoundedCornerShape(8.dp),
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
-                modifier = Modifier.height(36.dp),
-                border = BorderStroke(1.dp, BorderSubtle)
+                modifier = Modifier.height(36.dp)
             ) {
-                Text(
-                    text = "Setup",
-                    color = TextPrimary,
-                    fontSize = 12.sp,
-                    maxLines = 1,
-                    softWrap = false
-                )
+                Text(text = "Back", color = TextWhite, fontSize = 12.sp, maxLines = 1, softWrap = false)
             }
         }
 
         Button(
             onClick = {
                 if (!isRecording) {
-                    latestFile = File(context.cacheDir, "rep_${System.currentTimeMillis()}.mp4")
+                    targetFile = File(context.cacheDir, "football_rep_${System.currentTimeMillis()}.mp4")
                 }
-                onToggleRecord(videoCapture, latestFile)
+                onToggleRecord(videoCapture, targetFile)
             },
             modifier = Modifier
                 .align(Alignment.BottomEnd)
                 .navigationBarsPadding()
                 .padding(20.dp)
-                .height(50.dp),
+                .height(48.dp),
             shape = RoundedCornerShape(12.dp),
             contentPadding = PaddingValues(horizontal = 18.dp, vertical = 0.dp),
             colors = ButtonDefaults.buttonColors(
-                containerColor = if (isRecording) Color(0xFFFF1744) else NeonPitch,
-                contentColor = if (isRecording) Color.White else Color(0xFF041008)
+                containerColor = if (isRecording) Color(0xFFFF1744) else PitchGreen,
+                contentColor = if (isRecording) Color.White else Color(0xFF041208)
             )
         ) {
             Text(
-                text = if (isRecording) "Stop Recording" else "Start Record",
+                text = if (isRecording) "Stop Record" else "Start Record",
                 fontWeight = FontWeight.Bold,
-                fontSize = 14.sp,
                 maxLines = 1,
                 softWrap = false
             )
@@ -872,99 +1047,81 @@ private fun LandscapeCaptureScreen(
 }
 
 @Composable
-private fun PostRepFeedbackScreen(
-    config: SimpleDrillConfig,
-    importedUri: Uri?,
+private fun PostRepScreen(
+    selection: SessionSelection,
     recordedPath: String?,
+    importedUri: Uri?,
     onRecordAgain: () -> Unit,
-    onChangeDrill: () -> Unit
+    onMainMenu: () -> Unit
 ) {
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .background(BgDark)
             .statusBarsPadding()
             .navigationBarsPadding()
+            .padding(20.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        Column(
-            modifier = Modifier
-                .weight(1f)
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            Text(
-                text = "CLIP CAPTURED",
-                color = NeonPitch,
-                fontSize = 11.sp,
-                fontWeight = FontWeight.ExtraBold,
-                letterSpacing = 1.2.sp
-            )
-            Text(
-                text = "Rep Ready for Review",
-                style = MaterialTheme.typography.headlineSmall,
-                color = TextPrimary,
-                fontWeight = FontWeight.Bold
-            )
-            SectionCard(step = "REP", title = "${config.foot.label} • ${config.skill.label} • ${config.flight.label}") {
-                Text(
-                    text = when {
-                        recordedPath != null -> "Saved locally: $recordedPath"
-                        importedUri != null -> "Imported URI: $importedUri"
-                        else -> "Ready for next rep"
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = TextSecondary
-                )
-            }
-            StrikeBlueprintPreviewCard(config = config)
-        }
+        Text(
+            text = "FootballVision AI",
+            color = PitchGreen,
+            fontSize = 26.sp,
+            fontWeight = FontWeight.ExtraBold
+        )
+        Text(
+            text = "${selection.foot.badge} • ${selection.skill.label} • ${selection.flight.label}",
+            color = TextWhite,
+            fontSize = 16.sp,
+            fontWeight = FontWeight.Bold
+        )
+        Text(
+            text = "Mode: ${selection.aiMode.label} — ${selection.aiMode.subtitle}",
+            color = CyanOnline,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.SemiBold
+        )
+        Text(
+            text = when {
+                recordedPath != null -> "Saved clip: $recordedPath"
+                importedUri != null -> "Imported clip: $importedUri"
+                else -> "Clip ready"
+            },
+            color = TextMuted,
+            fontSize = 12.sp
+        )
 
-        Surface(
-            color = CardSurface,
-            border = BorderStroke(1.dp, BorderSubtle),
-            modifier = Modifier.fillMaxWidth()
+        BallContactPreview(flight = selection.flight)
+
+        Spacer(modifier = Modifier.weight(1f))
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Row(
+            Button(
+                onClick = onRecordAgain,
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    .weight(1.2f)
+                    .height(48.dp),
+                shape = RoundedCornerShape(12.dp),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = PitchGreen,
+                    contentColor = Color(0xFF041208)
+                )
             ) {
-                Button(
-                    onClick = onRecordAgain,
-                    modifier = Modifier
-                        .weight(1.2f)
-                        .height(50.dp),
-                    shape = RoundedCornerShape(12.dp),
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = NeonPitchDark,
-                        contentColor = Color.White
-                    )
-                ) {
-                    Text(
-                        text = "Record Again",
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        softWrap = false
-                    )
-                }
-                OutlinedButton(
-                    onClick = onChangeDrill,
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(50.dp),
-                    shape = RoundedCornerShape(12.dp),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
-                    border = BorderStroke(1.dp, BorderSubtle)
-                ) {
-                    Text(
-                        text = "Change Drill",
-                        color = TextPrimary,
-                        maxLines = 1,
-                        softWrap = false
-                    )
-                }
+                Text("Record Again", fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+            }
+            OutlinedButton(
+                onClick = onMainMenu,
+                modifier = Modifier
+                    .weight(1f)
+                    .height(48.dp),
+                shape = RoundedCornerShape(12.dp),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp)
+            ) {
+                Text("Main Menu", color = TextWhite, maxLines = 1, softWrap = false)
             }
         }
     }
