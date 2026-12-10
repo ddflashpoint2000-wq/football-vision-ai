@@ -64,6 +64,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -871,17 +873,17 @@ private fun BallContactPreview(flight: BallFlightChoice) {
             Canvas(modifier = Modifier.size(76.dp)) {
                 val r = size.minDimension * 0.42f
                 val c = Offset(size.width * 0.5f, size.height * 0.5f)
-                val spherePath = Path().apply { addOval(androidx.compose.ui.geometry.Rect(c.x - r, c.y - r, c.x + r, c.y + r)) }
+                val spherePath = Path().apply {
+                    addOval(Rect(c.x - r, c.y - r, c.x + r, c.y + r))
+                }
 
-                // Ground contact shadow
                 drawOval(
                     color = Color(0x66000000),
                     topLeft = Offset(c.x - r * 0.72f, c.y + r * 0.88f),
-                    size = androidx.compose.ui.geometry.Size(r * 1.44f, r * 0.34f)
+                    size = Size(r * 1.44f, r * 0.34f)
                 )
 
                 clipPath(spherePath) {
-                    // 3D lit sphere base
                     drawCircle(
                         brush = Brush.radialGradient(
                             colors = listOf(
@@ -900,12 +902,10 @@ private fun BallContactPreview(flight: BallFlightChoice) {
                     val panelColor = Color(0xFF1A232B)
                     val seamColor = Color(0xFF334155)
 
-                    // Center pentagon
                     val centerPent = buildPolygonPath(c, r * 0.31f, 5, -90f)
                     drawPath(centerPent, color = panelColor)
                     drawPath(centerPent, color = seamColor, style = Stroke(width = 1.6f, join = StrokeJoin.Round))
 
-                    // Outer partial pentagon panels + seams
                     for (i in 0 until 5) {
                         val rad = ((-90f + i * 72f) * PI / 180.0).toFloat()
                         val vertex = Offset(c.x + r * 0.31f * cos(rad), c.y + r * 0.31f * sin(rad))
@@ -925,7 +925,6 @@ private fun BallContactPreview(flight: BallFlightChoice) {
                         drawPath(sidePanel, color = seamColor, style = Stroke(width = 1.4f))
                     }
 
-                    // Specular highlight
                     drawCircle(
                         brush = Brush.radialGradient(
                             colors = listOf(Color(0x99FFFFFF), Color.Transparent),
@@ -936,7 +935,6 @@ private fun BallContactPreview(flight: BallFlightChoice) {
                         center = Offset(c.x - r * 0.36f, c.y - r * 0.38f)
                     )
 
-                    // Strike contact target marker
                     val shift = when (flight) {
                         BallFlightChoice.CURL_IN -> Offset(r * 0.36f, -r * 0.08f)
                         BallFlightChoice.KNUCKLE -> Offset(0f, 0f)
@@ -949,7 +947,6 @@ private fun BallContactPreview(flight: BallFlightChoice) {
                     drawCircle(color = Color.White, radius = r * 0.14f, center = target, style = Stroke(width = 1.5f))
                 }
 
-                // Crisp rim outline
                 drawCircle(
                     color = Color(0xFF475569),
                     radius = r,
@@ -1112,7 +1109,6 @@ private fun CaptureScreen(
             modifier = Modifier.fillMaxSize()
         )
 
-        // Top HUD bar
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1169,7 +1165,6 @@ private fun CaptureScreen(
             }
         }
 
-        // Start / Stop Recording button
         Button(
             onClick = {
                 if (isRecording) {
