@@ -11,6 +11,7 @@ import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.Preview
@@ -22,6 +23,7 @@ import androidx.camera.video.Recorder
 import androidx.camera.video.Recording
 import androidx.camera.video.VideoCapture
 import androidx.camera.video.VideoRecordEvent
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -30,19 +32,25 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -56,16 +64,30 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import java.io.File
+
+private val BgCanvas = Color(0xFF070B10)
+private val CardSurface = Color(0xFF101722)
+private val CardElevated = Color(0xFF162030)
+private val BorderSubtle = Color(0xFF233044)
+private val NeonPitch = Color(0xFF00E676)
+private val NeonPitchDark = Color(0xFF00B248)
+private val StrikeHot = Color(0xFFFF3D00)
+private val TextPrimary = Color(0xFFF8FAFC)
+private val TextSecondary = Color(0xFF94A3B8)
 
 private enum class AppScreen {
     PORTRAIT_SETUP,
@@ -73,23 +95,23 @@ private enum class AppScreen {
     POST_REP_FEEDBACK
 }
 
-private enum class FootOption(val label: String) {
-    RIGHT("Right Foot"),
-    LEFT("Left Foot")
+private enum class FootOption(val label: String, val shortTag: String) {
+    RIGHT("Right Foot", "R-FOOT"),
+    LEFT("Left Foot", "L-FOOT")
 }
 
-private enum class SkillOption(val label: String) {
-    FINISHING("Finishing"),
-    PASSING("Passing"),
-    DRIBBLING("Dribbling"),
-    FIRST_TOUCH("First Touch")
+private enum class SkillOption(val label: String, val cue: String) {
+    FINISHING("Finishing", "Lock the ankle, strike cleanly through the ball, and keep your head still on follow-through."),
+    PASSING("Passing", "Plant your non-kicking foot beside the ball pointing toward the target with a firm inside/instep."),
+    DRIBBLING("Dribbling", "Keep the ball close with soft, controlled touches and stay light on your toes."),
+    FIRST_TOUCH("First Touch", "Cushion the ball on impact by relaxing the receiving foot slightly back into your lane.")
 }
 
-private enum class FlightOption(val label: String) {
-    CURL_IN("Curl In"),
-    KNUCKLE("Knuckle"),
-    DRIVEN("Driven"),
-    LOFTED("Lofted")
+private enum class FlightOption(val label: String, val tag: String) {
+    CURL_IN("Curl In", "SIDE SPIN"),
+    KNUCKLE("Knuckle", "LOW SPIN"),
+    DRIVEN("Driven", "FLAT / PACE"),
+    LOFTED("Lofted", "ELEVATED")
 }
 
 private data class SimpleDrillConfig(
@@ -109,6 +131,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        enableEdgeToEdge()
         super.onCreate(savedInstanceState)
 
         val previousHandler = Thread.getDefaultUncaughtExceptionHandler()
@@ -144,7 +167,6 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun FootballVisionApp(
     onEnterPortraitSetup: () -> Unit,
@@ -166,6 +188,8 @@ fun FootballVisionApp(
         if (granted) {
             onEnterLandscapeCapture()
             screen = AppScreen.LANDSCAPE_CAPTURE
+        } else {
+            Toast.makeText(context, "Camera permission is required to record clips", Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -181,7 +205,7 @@ fun FootballVisionApp(
 
     Surface(
         modifier = Modifier.fillMaxSize(),
-        color = Color(0xFF070A0F)
+        color = BgCanvas
     ) {
         when (screen) {
             AppScreen.PORTRAIT_SETUP -> {
@@ -283,131 +307,391 @@ private fun PortraitSetupScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+            .statusBarsPadding()
+            .navigationBarsPadding()
     ) {
-        Text(
-            text = "Football Vision AI",
-            style = MaterialTheme.typography.headlineSmall,
-            color = Color.White,
-            fontWeight = FontWeight.Bold
-        )
-        Text(
-            text = "Choose your foot, skill, and ball flight, then record in landscape or import a clip.",
-            style = MaterialTheme.typography.bodyMedium,
-            color = Color(0xFF94A3B8)
-        )
-
-        Text("1. Which foot?", color = Color.White, fontWeight = FontWeight.SemiBold)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            FootOption.entries.forEach { foot ->
-                FilterChip(
-                    selected = config.foot == foot,
-                    onClick = { onConfigChange(config.copy(foot = foot)) },
-                    label = { Text(foot.label) }
-                )
-            }
-        }
-
-        Text("2. Skill focus", color = Color.White, fontWeight = FontWeight.SemiBold)
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            SkillOption.entries.forEach { skill ->
-                FilterChip(
-                    selected = config.skill == skill,
-                    onClick = { onConfigChange(config.copy(skill = skill)) },
-                    label = { Text(skill.label) }
-                )
-            }
-        }
-
-        Text("3. Ball flight intent", color = Color.White, fontWeight = FontWeight.SemiBold)
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            FlightOption.entries.forEach { flight ->
-                FilterChip(
-                    selected = config.flight == flight,
-                    onClick = { onConfigChange(config.copy(flight = flight)) },
-                    label = { Text(flight.label) }
-                )
-            }
-        }
-
-        SimpleStrikeGuideCard(config = config)
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Button(
-                onClick = onStartLandscapeRecord,
-                modifier = Modifier
-                    .weight(1f)
-                    .height(52.dp),
-                shape = RoundedCornerShape(12.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF00C853))
+            // Top Brand Header
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("Record Clip", color = Color.Black, fontWeight = FontWeight.Bold)
+                Column(modifier = Modifier.weight(1f)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            modifier = Modifier
+                                .size(8.dp)
+                                .background(NeonPitch, CircleShape)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "FOOTBALL VISION AI",
+                            color = NeonPitch,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            letterSpacing = 1.4.sp,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = "Drill & Strike Setup",
+                        style = MaterialTheme.typography.headlineSmall,
+                        color = TextPrimary,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                Surface(
+                    color = CardElevated,
+                    shape = RoundedCornerShape(8.dp),
+                    border = BorderStroke(1.dp, BorderSubtle)
+                ) {
+                    Text(
+                        text = "PIXEL 9 • 1080P",
+                        color = TextSecondary,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 0.8.sp,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
             }
 
-            OutlinedButton(
-                onClick = onImportVideo,
+            // Step 1: Foot Selector Card
+            SectionCard(step = "01", title = "Kicking Foot") {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    FootOption.entries.forEach { foot ->
+                        val selected = config.foot == foot
+                        FilterChip(
+                            selected = selected,
+                            onClick = { onConfigChange(config.copy(foot = foot)) },
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(10.dp),
+                            colors = FilterChipDefaults.filterChipColors(
+                                containerColor = CardElevated,
+                                labelColor = TextPrimary,
+                                selectedContainerColor = NeonPitch,
+                                selectedLabelColor = Color(0xFF041008)
+                            ),
+                            border = FilterChipDefaults.filterChipBorder(
+                                enabled = true,
+                                selected = selected,
+                                borderColor = BorderSubtle,
+                                selectedBorderColor = NeonPitch
+                            ),
+                            label = {
+                                Text(
+                                    text = foot.label,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        )
+                    }
+                }
+            }
+
+            // Step 2: Skill Focus Card
+            SectionCard(step = "02", title = "Skill Focus") {
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    SkillOption.entries.forEach { skill ->
+                        val selected = config.skill == skill
+                        FilterChip(
+                            selected = selected,
+                            onClick = { onConfigChange(config.copy(skill = skill)) },
+                            shape = RoundedCornerShape(10.dp),
+                            colors = FilterChipDefaults.filterChipColors(
+                                containerColor = CardElevated,
+                                labelColor = TextPrimary,
+                                selectedContainerColor = NeonPitch,
+                                selectedLabelColor = Color(0xFF041008)
+                            ),
+                            border = FilterChipDefaults.filterChipBorder(
+                                enabled = true,
+                                selected = selected,
+                                borderColor = BorderSubtle,
+                                selectedBorderColor = NeonPitch
+                            ),
+                            label = {
+                                Text(
+                                    text = skill.label,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                        )
+                    }
+                }
+            }
+
+            // Step 3: Flight Intent Card
+            SectionCard(step = "03", title = "Ball Flight Intent") {
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    FlightOption.entries.forEach { flight ->
+                        val selected = config.flight == flight
+                        FilterChip(
+                            selected = selected,
+                            onClick = { onConfigChange(config.copy(flight = flight)) },
+                            shape = RoundedCornerShape(10.dp),
+                            colors = FilterChipDefaults.filterChipColors(
+                                containerColor = CardElevated,
+                                labelColor = TextPrimary,
+                                selectedContainerColor = NeonPitch,
+                                selectedLabelColor = Color(0xFF041008)
+                            ),
+                            border = FilterChipDefaults.filterChipBorder(
+                                enabled = true,
+                                selected = selected,
+                                borderColor = BorderSubtle,
+                                selectedBorderColor = NeonPitch
+                            ),
+                            label = {
+                                Text(
+                                    text = flight.label,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                        )
+                    }
+                }
+            }
+
+            // Strike Blueprint Preview Card
+            StrikeBlueprintPreviewCard(config = config)
+        }
+
+        // Pinned Bottom Action Bar (never clips or overlaps nav bar)
+        Surface(
+            color = CardSurface,
+            border = BorderStroke(1.dp, BorderSubtle),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Row(
                 modifier = Modifier
-                    .weight(1f)
-                    .height(52.dp),
-                shape = RoundedCornerShape(12.dp)
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Text("Import Clip", color = Color.White)
+                Button(
+                    onClick = onStartLandscapeRecord,
+                    modifier = Modifier
+                        .weight(1.25f)
+                        .height(50.dp),
+                    shape = RoundedCornerShape(12.dp),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = NeonPitch,
+                        contentColor = Color(0xFF041008)
+                    )
+                ) {
+                    Text(
+                        text = "Record Clip",
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 14.sp,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                OutlinedButton(
+                    onClick = onImportVideo,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(50.dp),
+                    shape = RoundedCornerShape(12.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                    border = BorderStroke(1.dp, BorderSubtle),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = TextPrimary)
+                ) {
+                    Text(
+                        text = "Import Video",
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 14.sp,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
         }
     }
 }
 
 @Composable
-private fun SimpleStrikeGuideCard(config: SimpleDrillConfig) {
+private fun SectionCard(
+    step: String,
+    title: String,
+    content: @Composable () -> Unit
+) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .background(Color(0xFF121821), RoundedCornerShape(16.dp))
-            .border(1.dp, Color(0xFF263244), RoundedCornerShape(16.dp))
+            .background(CardSurface, RoundedCornerShape(14.dp))
+            .border(1.dp, BorderSubtle, RoundedCornerShape(14.dp))
+            .padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = step,
+                color = NeonPitch,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.ExtraBold,
+                letterSpacing = 1.sp,
+                maxLines = 1,
+                softWrap = false
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(
+                text = title,
+                color = TextPrimary,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        content()
+    }
+}
+
+@Composable
+private fun StrikeBlueprintPreviewCard(config: SimpleDrillConfig) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(CardSurface, RoundedCornerShape(14.dp))
+            .border(1.dp, BorderSubtle, RoundedCornerShape(14.dp))
             .padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        Text(
-            text = "${config.foot.label} • ${config.skill.label} • ${config.flight.label}",
-            color = Color(0xFF00E676),
-            fontWeight = FontWeight.Bold
-        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "STRIKE BLUEPRINT",
+                color = NeonPitch,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.ExtraBold,
+                letterSpacing = 1.2.sp,
+                maxLines = 1,
+                softWrap = false
+            )
+            Text(
+                text = "${config.foot.shortTag} • ${config.flight.tag}",
+                color = TextSecondary,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                softWrap = false
+            )
+        }
+
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(120.dp)
-                .background(Color(0xFF0B0F15), RoundedCornerShape(12.dp)),
+                .height(126.dp)
+                .background(
+                    brush = Brush.verticalGradient(
+                        colors = listOf(Color(0xFF0B111A), Color(0xFF080C12))
+                    ),
+                    shape = RoundedCornerShape(12.dp)
+                )
+                .border(1.dp, Color(0xFF1B2638), RoundedCornerShape(12.dp)),
             contentAlignment = Alignment.Center
         ) {
-            Canvas(modifier = Modifier.size(92.dp)) {
-                val r = size.minDimension * 0.42f
+            Canvas(modifier = Modifier.size(96.dp)) {
+                val r = size.minDimension * 0.41f
                 val c = Offset(size.width / 2f, size.height / 2f)
+
+                // Outer radar ring
+                drawCircle(
+                    color = Color(0x3300E676),
+                    radius = r * 1.14f,
+                    center = c,
+                    style = Stroke(
+                        width = 2f,
+                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 6f), 0f)
+                    )
+                )
+
+                // Football body
                 drawCircle(color = Color(0xFFF8FAFC), radius = r, center = c)
                 drawCircle(color = Color(0xFF1E293B), radius = r, center = c, style = Stroke(3f))
+
+                // Crosshairs
+                drawLine(
+                    color = Color(0x260F172A),
+                    start = Offset(c.x - r, c.y),
+                    end = Offset(c.x + r, c.y),
+                    strokeWidth = 1.5f
+                )
+                drawLine(
+                    color = Color(0x260F172A),
+                    start = Offset(c.x, c.y - r),
+                    end = Offset(c.x, c.y + r),
+                    strokeWidth = 1.5f
+                )
+
+                // Strike contact point
                 val targetShift = when (config.flight) {
-                    FlightOption.CURL_IN -> Offset(r * 0.35f, -r * 0.1f)
+                    FlightOption.CURL_IN -> Offset(r * 0.34f, -r * 0.08f)
                     FlightOption.KNUCKLE -> Offset(0f, 0f)
-                    FlightOption.DRIVEN -> Offset(0f, r * 0.25f)
-                    FlightOption.LOFTED -> Offset(0f, -r * 0.35f)
+                    FlightOption.DRIVEN -> Offset(0f, r * 0.24f)
+                    FlightOption.LOFTED -> Offset(0f, -r * 0.32f)
                 }
-                drawCircle(color = Color(0xFFFF3D00), radius = r * 0.22f, center = c + targetShift)
+                val contact = c + targetShift
+                drawCircle(color = StrikeHot.copy(alpha = 0.28f), radius = r * 0.30f, center = contact)
+                drawCircle(color = StrikeHot, radius = r * 0.16f, center = contact)
             }
         }
+
         Text(
-            text = "Plant your non-kicking foot comfortably beside the ball and follow through cleanly toward your target.",
-            style = MaterialTheme.typography.bodySmall,
-            color = Color(0xFFCBD5E1)
+            text = "${config.foot.label} • ${config.skill.label} • ${config.flight.label}",
+            color = TextPrimary,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Text(
+            text = config.skill.cue,
+            color = TextSecondary,
+            fontSize = 12.sp,
+            lineHeight = 17.sp
         )
     }
 }
@@ -420,25 +704,44 @@ private fun RotateToLandscapePrompt(
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .statusBarsPadding()
+            .navigationBarsPadding()
             .padding(24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
         Text(
-            text = "Turn Phone Sideways (Landscape)",
+            text = "ROTATE TO LANDSCAPE",
+            color = NeonPitch,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.ExtraBold,
+            letterSpacing = 1.4.sp
+        )
+        Spacer(modifier = Modifier.height(8.dp))
+        Text(
+            text = "Turn Your Phone Sideways",
             style = MaterialTheme.typography.headlineSmall,
-            color = Color(0xFF00E676),
+            color = TextPrimary,
             fontWeight = FontWeight.Bold
         )
-        Spacer(modifier = Modifier.height(10.dp))
+        Spacer(modifier = Modifier.height(8.dp))
         Text(
-            text = "Rotate your Pixel 9 to landscape to frame your ${config.skill.label.lowercase()} rep.",
+            text = "Landscape framing gives full-body & ball-flight view for ${config.skill.label.lowercase()}.",
             style = MaterialTheme.typography.bodyMedium,
-            color = Color(0xFFCBD5E1)
+            color = TextSecondary
         )
-        Spacer(modifier = Modifier.height(20.dp))
-        OutlinedButton(onClick = onBackToSetup) {
-            Text("Back to Setup", color = Color.White)
+        Spacer(modifier = Modifier.height(22.dp))
+        OutlinedButton(
+            onClick = onBackToSetup,
+            shape = RoundedCornerShape(10.dp),
+            border = BorderStroke(1.dp, BorderSubtle)
+        ) {
+            Text(
+                text = "Back to Setup",
+                color = TextPrimary,
+                maxLines = 1,
+                softWrap = false
+            )
         }
     }
 }
@@ -502,18 +805,39 @@ private fun LandscapeCaptureScreen(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(Color(0x99070A0F))
-                .padding(horizontal = 16.dp, vertical = 10.dp),
+                .statusBarsPadding()
+                .padding(horizontal = 16.dp, vertical = 10.dp)
+                .background(Color(0xB8070B10), RoundedCornerShape(12.dp))
+                .border(1.dp, BorderSubtle, RoundedCornerShape(12.dp))
+                .padding(horizontal = 14.dp, vertical = 8.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
                 text = "${config.foot.label} • ${config.skill.label} • ${config.flight.label}",
-                color = Color.White,
-                fontWeight = FontWeight.Bold
+                color = TextPrimary,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
             )
-            OutlinedButton(onClick = onBackToSetup) {
-                Text("Setup", color = Color.White)
+            Spacer(modifier = Modifier.width(10.dp))
+            OutlinedButton(
+                onClick = onBackToSetup,
+                shape = RoundedCornerShape(8.dp),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                modifier = Modifier.height(36.dp),
+                border = BorderStroke(1.dp, BorderSubtle)
+            ) {
+                Text(
+                    text = "Setup",
+                    color = TextPrimary,
+                    fontSize = 12.sp,
+                    maxLines = 1,
+                    softWrap = false
+                )
             }
         }
 
@@ -526,17 +850,22 @@ private fun LandscapeCaptureScreen(
             },
             modifier = Modifier
                 .align(Alignment.BottomEnd)
+                .navigationBarsPadding()
                 .padding(20.dp)
-                .size(width = 150.dp, height = 54.dp),
-            shape = RoundedCornerShape(14.dp),
+                .height(50.dp),
+            shape = RoundedCornerShape(12.dp),
+            contentPadding = PaddingValues(horizontal = 18.dp, vertical = 0.dp),
             colors = ButtonDefaults.buttonColors(
-                containerColor = if (isRecording) Color(0xFFFF1744) else Color(0xFF00E676)
+                containerColor = if (isRecording) Color(0xFFFF1744) else NeonPitch,
+                contentColor = if (isRecording) Color.White else Color(0xFF041008)
             )
         ) {
             Text(
                 text = if (isRecording) "Stop Recording" else "Start Record",
-                color = Color.Black,
-                fontWeight = FontWeight.Bold
+                fontWeight = FontWeight.Bold,
+                fontSize = 14.sp,
+                maxLines = 1,
+                softWrap = false
             )
         }
     }
@@ -553,53 +882,89 @@ private fun PostRepFeedbackScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+            .statusBarsPadding()
+            .navigationBarsPadding()
     ) {
-        Text(
-            text = "Clip Ready",
-            style = MaterialTheme.typography.headlineSmall,
-            color = Color.White,
-            fontWeight = FontWeight.Bold
-        )
-        Text(
-            text = "Setup: ${config.foot.label} • ${config.skill.label} • ${config.flight.label}",
-            color = Color(0xFF00E676),
-            fontWeight = FontWeight.SemiBold
-        )
-        Text(
-            text = when {
-                recordedPath != null -> "Saved clip: $recordedPath"
-                importedUri != null -> "Imported clip: $importedUri"
-                else -> "Ready for next rep"
-            },
-            style = MaterialTheme.typography.bodySmall,
-            color = Color(0xFF94A3B8)
-        )
-
-        SimpleStrikeGuideCard(config = config)
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Button(
-                onClick = onRecordAgain,
-                modifier = Modifier
-                    .weight(1f)
-                    .height(50.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF00C853))
-            ) {
-                Text("Record Again", color = Color.Black, fontWeight = FontWeight.Bold)
+            Text(
+                text = "CLIP CAPTURED",
+                color = NeonPitch,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.ExtraBold,
+                letterSpacing = 1.2.sp
+            )
+            Text(
+                text = "Rep Ready for Review",
+                style = MaterialTheme.typography.headlineSmall,
+                color = TextPrimary,
+                fontWeight = FontWeight.Bold
+            )
+            SectionCard(step = "REP", title = "${config.foot.label} • ${config.skill.label} • ${config.flight.label}") {
+                Text(
+                    text = when {
+                        recordedPath != null -> "Saved locally: $recordedPath"
+                        importedUri != null -> "Imported URI: $importedUri"
+                        else -> "Ready for next rep"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextSecondary
+                )
             }
-            OutlinedButton(
-                onClick = onChangeDrill,
+            StrikeBlueprintPreviewCard(config = config)
+        }
+
+        Surface(
+            color = CardSurface,
+            border = BorderStroke(1.dp, BorderSubtle),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Row(
                 modifier = Modifier
-                    .weight(1f)
-                    .height(50.dp)
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Text("Change Drill", color = Color.White)
+                Button(
+                    onClick = onRecordAgain,
+                    modifier = Modifier
+                        .weight(1.2f)
+                        .height(50.dp),
+                    shape = RoundedCornerShape(12.dp),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = NeonPitchDark,
+                        contentColor = Color.White
+                    )
+                ) {
+                    Text(
+                        text = "Record Again",
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
+                OutlinedButton(
+                    onClick = onChangeDrill,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(50.dp),
+                    shape = RoundedCornerShape(12.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                    border = BorderStroke(1.dp, BorderSubtle)
+                ) {
+                    Text(
+                        text = "Change Drill",
+                        color = TextPrimary,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
             }
         }
     }
